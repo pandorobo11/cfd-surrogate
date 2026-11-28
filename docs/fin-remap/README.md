@@ -66,16 +66,19 @@ python3 -m finremap.workflow submit runs/fin-round-m2 --only d05-a00
 |---|---|
 | `name` | 実行フォルダの名前。英数字と `- _ .` |
 | `output_root` | 実行フォルダを作る場所。相対パスは設定ファイルの場所から。既定は `runs`（Git の管理外） |
-| `geometry` | 付け根翼弦 `root_chord`、翼端翼弦 `tip_chord`、翼幅 `span`、翼端の前縁位置 `tip_le_x`、最大翼厚比 `thickness_ratio`、前縁・後縁の半径÷局所翼弦長 `edge_radius_ratio`、縁として別に扱う範囲 `edge_zone`（翼弦比）、舵軸の位置 `hinge_x` |
-| `domain` | 計算領域の `x`・`z` の範囲、`y_max`、遠方の格子幅 `h_far` |
+| `geometry` | 付け根翼弦 `root_chord`、翼端翼弦 `tip_chord`、翼幅 `span`、翼端の前縁位置 `tip_le_x`、最大翼厚比 `thickness_ratio`、前縁・後縁の半径÷局所翼弦長 `edge_radius_ratio`、縁として別に扱う範囲 `edge_zone`（翼弦比）、舵軸の位置 `hinge_x`、後縁の形 `trailing_edge`（既定の `round` は前縁と後縁が同じ半径の丸み。`sharp` は前縁の丸みと最大翼厚の位置（翼弦の中央）を変えずに後縁を尖らせる。既定の寸法で後縁の半頂角 8.5°。`meshes.element=structured` でだけ使える） |
+| `domain` | 計算領域の `x`・`z` の範囲、`y_max`、遠方の格子幅 `h_far`。`meshes.element=structured` では遠方の円柱の半径 `radius` と中心の `center_x`（既定 3 と 0.5） |
 | `flow` | `mach`、`pressure`、`temperature`（一様流）。`reynolds`（付け根翼弦基準）を書くと層流の Navier–Stokes になる。既定の `null` は Euler |
-| `meshes.reference` | 基準格子の翼面の格子幅 `h_fin`、縁まわりの格子幅 `h_edge`、Gmsh の 2 次元アルゴリズム `algo2d` |
-| `meshes.deflections` | 舵角 `deg` の一覧。`h_fin`・`h_edge`・`algo2d` を書くと、その舵角だけ基準格子と違う値になる |
+| `meshes.reference` | 基準格子の翼面の格子幅 `h_fin`、縁まわりの格子幅 `h_edge`、Gmsh の 2 次元アルゴリズム `algo2d`。`meshes.element=structured` では翼型に沿う点の数 `n_around`（偶数）、壁から遠方までの点の数 `n_normal`、翼幅方向の点の数 `n_span`、壁の最初の間隔 `wall_spacing`、遠方の点の向きに翼型の法線を混ぜる割合 `normal_blend`、壁と遠方での格子線の接線の大きさ `tangent_scale`（既定 384、81、65、5e-4、0.5、0.75） |
+| `meshes.deflections` | 舵角 `deg` の一覧。`meshes.reference` の項目（`h_fin` など）を書くと、その舵角だけ基準格子と違う値になる |
 | `meshes.boundary_layer` | 翼面のプリズム層（境界層格子）。既定の `null` は四面体だけの格子。項目は[プリズム層](#プリズム層境界層格子)を参照。`flow.reynolds` があるときだけ使える |
 | `meshes.threads` | 格子生成のスレッド数。既定の 1 では、同じ設定から同じ格子ができる。増やすと速いが、節点数が実行ごとに少し変わる |
-| `solver` | 最大反復数 `iter`、制限関数を固定する反復 `limiter_iter`、収束とみなす密度残差 `residual_target`（常用対数）、CFL の下限と上限 `cfl`、流れ場全体の VTU を出すか `volume_output` |
-| `execution` | `backend`（`pbs` または `local`）、`ranks`（MPI 数）、`su2_cfd`、`mpirun`（`{ranks}` が置き換わる）、`python`、`setup`（ジョブの中で先に実行する行。例：`module load ...`）、`case_time_limit_s`、`container`、`pbs` |
+| `meshes.element` | `tet`（既定。四面体）または `hex`。`hex` は四面体の格子を Gmsh の細分（`Mesh.SubdivisionAlgorithm=2`）で 6 面体だけにし、翼面は四角形だけになる。Euler 用で、プリズム層とは一緒に使えない。この格子では SU2 の残差が 1e-6 程度で止まる（[記録（2026-11-27）](../reports/20261127-fin-hex-remap/README.md)）。例：[`fin-round-m2-hex.json`](../../finremap/examples/fin-round-m2-hex.json)。`structured` は翼端のない翼の構造格子（[`finremap/structured.py`](../../finremap/structured.py)）。各翼幅位置の断面を翼型から円の遠方境界まで O 型の格子で埋めて翼幅方向に積み重ね、両端（y=0 と y=span）をどちらも対称面にする。6 面体だけで、Euler 用。残差は 1e-5.5〜1e-6 で止まる。制限関数を固定すると発散することがあるので、`solver.limiter_iter` を最大反復より大きくする。`geometry.trailing_edge=sharp` の格子は後縁の後ろのセルが楔形に開き、解けない（[記録（2026-11-27〜28）](../reports/20261127-fin-tipless-hex-remap/README.md)）。例：[`fin-tipless-m2-structured.json`](../../finremap/examples/fin-tipless-m2-structured.json) |
+| `meshes.rotated_reference` | `true` なら、舵角ごとに基準格子を計算領域の箱ごと舵角だけ回した格子 `rot<舵角>` を作り、迎角 0 のケース `rot<舵角>-a00` を足す（解の座標系への依存を除いて比べる相手）。既定は `false` |
+| `solver` | 最大反復数 `iter`、制限関数を固定する反復 `limiter_iter`、収束とみなす密度残差 `residual_target`（常用対数）、CFL の下限と上限 `cfl`、流れ場全体の VTU を出すか `volume_output`、残差が届かない解を力の定常で判定する `plateau`（既定 `null`。[下の表](#ケースの結果)）、対流項の流束 `flux`（`ROE`（既定）、`SLAU2`、`AUSMPLUSUP2`、`HLLC`。`SLAU2` と `AUSMPLUSUP2` では陰解法のヤコビアンを正確に計算させる）、流れ場と表面の出力の間隔 `output_freq`（既定 `null` は最後だけ。`volume_output` と一緒に使うと、反復ごとの `flow_<反復>.vtu` を残す）。`limiter_iter` を最大反復より大きくすると制限関数を固定しない |
+| `execution` | `backend`（`pbs` または `local`）、`ranks`（MPI 数）、`su2_cfd`、`mpirun`（`{ranks}` が置き換わる）、`python`、`setup`（ジョブの中で先に実行する行。例：`module load ...`）、`case_time_limit_s`、`campaign_time_limit_s`（`local` で、全体の経過時間がこれを過ぎたら残りのケースを始めない）、`container`、`pbs` |
 | `execution.container` | `engine`（既定 `podman`）、`image`（`null` ならホストの `su2_cfd` を直接実行）、`options`（`podman run` に足す引数） |
+| `analysis` | `quad_split`：補間で元格子の四角形の面を三角形に分ける方法。`center`（既定。中心に点を足して 4 枚）、`diag02`、`diag13`、`short`（[四角形の面の補間](#四角形の面の補間ヘキサ格子の壁面)）。三角形だけの格子では効かない |
 | `execution.pbs` | `queue`、`resources`（`#PBS -l` の行）、`job_prefix`、`extra_directives`、結果処理のジョブ用の `analysis_queue`・`analysis_resources` |
 
 同じ設定で舵角だけを変えると、Gmsh はほぼ同じ翼面格子を作る。補間の検証として使うときは、例のように舵角ごとに格子幅かアルゴリズムを変える。
@@ -113,15 +116,21 @@ python3 -m finremap.workflow submit runs/fin-round-m2 --backend local
 | `meshes/<格子>/` | `mesh.su2` と、節点数・品質・ハッシュを書いた `mesh.json` |
 | `cases/<ケース>/` | `case.cfg`、`su2.log`、`history.csv`、`restart_flow.dat`、`surface_flow.vtu`、`run.json`（コマンド、イメージ ID、ハッシュ、終了コード、最終の残差と空力係数）、`state.json` |
 | `pbs/` | ジョブスクリプト、ジョブの出力、投入の記録 `jobs.json` |
+| `status.jsonl` | `local` で、ケースが終わるたびに 1 行足す状態（outcome、反復、残差、時間）。計算中はこれだけを読む |
 | `analysis/` | 結果処理の出力（下の節） |
 
-ケースの結果（`run.json` の `outcome`）は次の 5 つである。
+### ケースの結果
+
+ケースの結果（`run.json` の `outcome`）は次の 6 つである。
 
 | outcome | 意味 | 結果処理 |
 |---|---|---|
 | `converged` | 密度残差が `residual_target` 以下 | 使う |
 | `unconverged` | 正常に終わったが、残差が届かない | 使う（表に状態を表示する） |
-| `failed` | SU2 の異常終了、非物理点、または `surface_flow.vtu` がない | 使わない |
+| `plateau` | 残差が届かないが、`solver.plateau` の判定を満たした（下記） | 使う（表に状態を表示する） |
+| `failed` | SU2 の異常終了、`surface_flow.vtu` がない、非物理点が残った、または `solver.plateau` の判定を満たさない | 使わない |
+
+`solver.plateau` は `window`（最後の何反復を見るか）、`max_rel_drift`（その間の CL と CD の、最終値からの相対変化の最大の上限）、`max_nonphysical`（最終反復の非物理点の数の上限）、`max_rms_rho`（最終反復の log10 rms[Rho] の上限）の 4 つを持つ。残差が `residual_target` に届かず、4 つをすべて満たすと `plateau`、満たさないと `failed` になる。判定の値は `run.json` の `plateau_check` に記録する。判定の値は計算を始める前に決め、結果を見てから変えない。
 | `cancelled`、`timeout` | 止められた、または `case_time_limit_s` を超えた | 使わない |
 
 失敗したケースの自動のやり直しはしない。原因を確かめてから `archive-case` で記録を移し、再投入する。
@@ -131,9 +140,12 @@ python3 -m finremap.workflow submit runs/fin-round-m2 --backend local
 各ケースの `surface_flow.vtu` から、節点の座標、三角形の接続、`Pressure_Coefficient` を読む。格子ファイルや CSV は読まない。
 
 1. 舵角 δ の格子の節点を、舵軸まわりに −δ 回して翼固定座標に戻す。
-2. 基準格子の各節点から、元格子の三角形面上の最近接点を求める。法線が逆向きの三角形（裏面）は候補から外す。
+2. 基準格子の各節点から、元格子の三角形面上の最近接点を求める。法線が逆向きの三角形（裏面）は候補から外す。元格子の四角形は `analysis.quad_split` の方法（既定は `center`）で三角形に分ける（2026年11月28日から。それまでは対角線 0-2）。
 3. 最近接点の重心座標で、三角形の 3 頂点の Cp を平均する。
-4. 候補の三角形（重心が近い 24 個）がすべて裏面だった節点は、Cp を NaN にする。力の積分ではその節点を含む三角形を外し、Cp の差の RMS と最大値ではその節点を除く。数は「対応する面が見つからない節点」（`unmatched_nodes`）として出す。
+4. 力の積分と図では、四角形を対角線 0-2 で 2 枚に分ける。補間前後の力を同じ積分の仕方で比べるため。
+5. 候補の三角形がすべて裏面だった節点は、Cp を NaN にする。力の積分ではその節点を含む三角形を外し、Cp の差の RMS と最大値ではその節点を除く。数は「対応する面が見つからない節点」（`unmatched_nodes`）として出す。
+
+候補の三角形は、重心が近い 24 個から始め、その外にもっと近い三角形がありうる点だけ候補を増やす（2026年11月26日から。[四角形の面の補間](#四角形の面の補間ヘキサ格子の壁面)）。
 
 出力は `analysis/` に置く。
 
@@ -226,6 +238,27 @@ f, m = remap.integrate_forces_cells(dst_points, dst_tri, val, ref_area, origin)
 - **力の積分**：セル値は `remap.integrate_forces_cells` で三角形ごとに積分する。節点値から `remap.cell_values`（3 頂点の平均）で作ったセル値なら、`integrate_forces` と同じ値になる。
 - 保存型ではない。翼単体の検証では、補間前後の力の変化は 0.1% 未満だった。
 
+## 四角形の面の補間（ヘキサ格子の壁面）
+
+2026年11月26日追加。表面が四角形のとき（ヘキサ格子の壁面など）の節点値の補間。手法と比較は[記録（2026-11-26）](../reports/20261126-quad-node-remap/README.md)にある。
+
+```python
+from finremap import remap
+
+quads, _ = mesh.quads()                                         # vtu.Mesh の四角形セル (Q, 4)
+p2, tri, v2, _ = remap.split_quads(mesh.points, quads, "center", values)
+val, dist = remap.map_barycentric(p2, tri, v2, query, query_normals)
+```
+
+- **勧める方法**：`split_quads(..., "center")` で、4 頂点の平均の位置と値を持つ点を中心に足して 4 枚の三角形に分け、`map_barycentric` で補間する。対角線の選び方に依存せず、双一次の補間（`map_bilinear`）と RMS が 2% 以内で一致し、時間は対角線で 2 枚に分ける場合の 1.1〜1.2 倍だった（解析的な場での比較）。
+- **対角線で 2 枚に分ける**（`vtu.Mesh.triangles` と `split_quads(..., "diag02")`）：対角線 0-2 と 1-3 の補間値の差は、補間の誤差と同じ大きさになる。規則的な格子では、中心を足す方法より RMS が 12〜15% 大きい。
+- **双一次の補間**（`map_bilinear`）：四角形を双一次の面とみなして最近接点 (s, t) を求め、形状関数で 4 頂点の値を平均する。ねじれた四角形の面をそのまま表す。
+- **候補の選び方**：細長いセルでは、点を含むセルの中心が遠いことがある。`map_barycentric` と `map_bilinear` は、重心が近い 24 個を調べたあと、セルの大きさのクラスごとに、それより近いセルがありえないことを確かめ、ありうる点だけ候補を増やす（`k_max` 個まで）。11 月 25 日までの方法（24 個に固定）は、翼幅方向に長い四角形（縦横比 最大 117）で補間先の節点の約 5% を別のセルに投影していた。これまでの SU2 の格子（Gmsh の三角形）では、補間値は変わらない。
+- 三角形と四角形が混ざった表面は、四角形を `split_quads` で分けて三角形とつなげれば扱える。四角形のセル値の補間は試していない。
+- **力の積分**：`split_quads(..., "center")` で 4 枚に分けて `integrate_forces` に渡すと、対角線に依存しない。
+- **`analyze` は補間で四角形を CENTER で分ける**（2026年11月28日から。`analysis.quad_split` で変えられる）。それまでは対角線 0-2（`vtu.Mesh.triangles`）だった。力の積分と図は対角線 0-2 のまま。翼端なしの構造格子の SU2 Euler 解（舵角 10°、SLAU2）で、基準格子で別に解いた Cp との差の RMS は CENTER で縁から離れた翼面 0.00304・縁の帯 0.00604、対角線 0-2 で 0.00303・0.00606 だった。
+- **CFD の解での確認（2026-11-27）**：ヘキサ格子の SU2 Euler 解析では、基準格子で別に解いた Cp との差は 5 つの方法で 1% 未満しか違わず、差のほとんどは解の違い（体積格子の作り直しで同じ大きさの差が出る）だった。方法を決める材料にはならず、上の勧めは変えない。補間前後の力の変化は 0.04% 以下（[記録](../reports/20261127-fin-hex-remap/README.md)）。翼端のない翼の構造格子では、元格子の Cp をスプラインでつないだ値との差で補間だけの誤差を見た。縁から離れた翼面で RMS 0.0004、方法による違いは最大 18%（SHORT が最小、D13 が最大、CENTER と BILIN はその間）で、勧めは変えない（[記録（2026-11-27〜28）](../reports/20261127-fin-tipless-hex-remap/README.md)）。
+
 ## 一般の VTU で部位を選んで回す雛形（`finremap/parts.py`）
 
 胴体と複数の翼を含む表面格子に広げるための雛形である。部位ごとに節点を選び、それぞれの舵軸まわりに舵角ぶん逆回転して、基準形状（全舵角 0）の座標を作る。
@@ -301,7 +334,7 @@ cp finremap/examples/fin-round-m2-laminar-bl.json my-fin-bl.json
 python3 -m pytest tests/test_finremap.py tests/test_prism.py
 ```
 
-VTU の読み書き（`vtk` があれば、VTK が書いた各形式のファイルを読めることも確かめる）、回転、補間（スカラーとベクトル）、セル中心の三角形格子とセル値の補間、接平面への射影、圧力と摩擦の力の積分、部位の選択、`prepare`（Euler と層流の設定）とジョブスクリプトの生成、力の内訳の読み込みを確かめる。SU2 と gmsh は使わない。`tests/test_prism.py` は、付け根の輪の並べ方と層の厚さを確かめ、`gmsh` があれば粗いプリズム層の格子を作って、要素の数・使われない節点がないこと・対称面の要素が y=0 にあることを確かめる。
+VTU の読み書き（`vtk` があれば、VTK が書いた各形式のファイルを読めることも確かめる）、回転、補間（スカラーとベクトル）、四角形の分け方と双一次の補間、細長いセルでの候補の見落としがないこと、セル中心の三角形格子とセル値の補間、接平面への射影、圧力と摩擦の力の積分、部位の選択、`prepare`（Euler と層流の設定）とジョブスクリプトの生成、力の内訳の読み込みを確かめる。SU2 と gmsh は使わない。`tests/test_prism.py` は、付け根の輪の並べ方と層の厚さを確かめ、`gmsh` があれば粗いプリズム層の格子を作って、要素の数・使われない節点がないこと・対称面の要素が y=0 にあることを確かめる。
 
 ## 動作確認（2026-11-14、Mac mini）
 

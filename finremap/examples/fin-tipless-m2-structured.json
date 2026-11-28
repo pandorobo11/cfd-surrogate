@@ -1,0 +1,95 @@
+{
+ "name": "fin-tipless-m2-structured",
+ "output_root": "runs",
+ "geometry": {
+  "root_chord": 1.0,
+  "tip_chord": 0.5,
+  "span": 0.8,
+  "tip_le_x": 0.35,
+  "thickness_ratio": 0.06,
+  "edge_radius_ratio": 0.005,
+  "edge_zone": 0.03,
+  "hinge_x": 0.45,
+  "trailing_edge": "sharp"
+ },
+ "domain": {
+  "radius": 3.0,
+  "center_x": 0.5
+ },
+ "flow": {
+  "mach": 2.0,
+  "pressure": 101325.0,
+  "temperature": 288.15
+ },
+ "meshes": {
+  "element": "structured",
+  "rotated_reference": true,
+  "reference": {
+   "n_around": 384,
+   "n_normal": 81,
+   "n_span": 65,
+   "wall_spacing": 0.0005,
+   "normal_blend": 0.5,
+   "tangent_scale": 0.75
+  },
+  "deflections": [
+   {
+    "deg": 5,
+    "n_around": 360,
+    "n_span": 61
+   },
+   {
+    "deg": 10,
+    "n_around": 412,
+    "n_span": 70
+   }
+  ]
+ },
+ "solver": {
+  "iter": 2000,
+  "limiter_iter": 400,
+  "residual_target": -8.0,
+  "cfl": [
+   5.0,
+   50.0
+  ],
+  "volume_output": false,
+  "plateau": {
+   "window": 200,
+   "max_rel_drift": 0.0002,
+   "max_nonphysical": 10,
+   "max_rms_rho": -5.5
+  }
+ },
+ "execution": {
+  "backend": "pbs",
+  "ranks": 8,
+  "su2_cfd": "SU2_CFD",
+  "mpirun": [
+   "mpirun",
+   "-np",
+   "{ranks}"
+  ],
+  "python": "python3",
+  "setup": [],
+  "container": {
+   "engine": "podman",
+   "image": "localhost/su2:8.5.0",
+   "options": [
+    "--shm-size=2g",
+    "--security-opt=label=disable"
+   ]
+  },
+  "pbs": {
+   "queue": "calc_8p",
+   "resources": [
+    "select=1:ncpus=8:mpiprocs=8"
+   ],
+   "job_prefix": "fin",
+   "analysis_queue": null,
+   "analysis_resources": [
+    "select=1:ncpus=1"
+   ]
+  }
+ }
+}

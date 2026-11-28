@@ -1,10 +1,14 @@
 """前縁と後縁に丸みを付けた全遊動翼単体の格子（SU2 形式）を、舵角を指定して生成する。
 
 既定は四面体だけの格子（Euler 用）。boundary_layer を与えると、翼面にプリズム層を付ける（prism.py）。
+element="hex" では、四面体の格子を Gmsh の細分（SubdivisionAlgorithm=2）で 6 面体だけの格子にする（Euler 用）。
+四面体 1 個が 6 面体 4 個に、翼面の三角形 1 枚が四角形 3 枚になる。細分で足す節点は曲面の上に載せる。
+rotate_su2 は、できた格子を計算領域の箱ごと舵軸まわりに回す。
 
 翼は対称面 (y=0) に取り付ける。翼固定座標: x=翼弦, y=翼幅, z=翼厚。
 翼型（翼弦で無次元化）: z = ±(a0 sqrt(xi (1 - xi)) + b xi (1 - xi))
   前縁半径と後縁半径はともに r/c = a0^2 / 2、b は最大翼厚比が thickness_ratio になるように決める。
+  geometry.trailing_edge="sharp" の尖った後縁の翼型（sharp_coeffs を参照）は、structured.py の格子でだけ使う。
 舵軸は y 軸に平行で (x, z) = (hinge_x, 0) を通る。舵角は y 軸まわりの右ねじ回転で、正のとき前縁が +z 側に上がる
 （翼単体では一様流の迎角と等価）。
 
@@ -21,12 +25,34 @@ DOMAIN = dict(x=[-2.0, 5.0], y_max=3.0, z=[-3.0, 3.0], h_far=0.5)
 
 
 def thickness_coeffs(geom):
-    """翼型の係数 (a0, b)。"""
+    """丸い後縁の翼型（trailing_edge="round"、既定）の係数 (a0, b)。z = a0 sqrt(xi (1 - xi)) + b xi (1 - xi)。"""
     a0 = float(np.sqrt(2.0 * geom["edge_radius_ratio"]))
     return a0, float(4.0 * (0.5 * geom["thickness_ratio"] - 0.5 * a0))  # xi=0.5 で最大（対称な翼型）
 
 
+def sharp_coeffs(geom):
+    """尖った後縁の翼型（trailing_edge="sharp"）の係数 (a0, b, c)。
+
+    z = a0 sqrt(xi) (1 - xi) + b xi (1 - xi) + c xi^2 (1 - xi)。前縁半径は丸い後縁の翼型と同じ a0^2 / 2。
+    b と c は、xi=0.5 で最大翼厚比 thickness_ratio になる（xi=0.5 で dz/dxi = 0）ように決める。
+    後縁の半頂角は atan(a0 + b + c)（既定の翼型で 8.5°）。
+    """
+    a0 = float(np.sqrt(2.0 * geom["edge_radius_ratio"]))
+    return a0, float(2.0 * geom["thickness_ratio"] - 3.0 * a0 / np.sqrt(2.0)), float(np.sqrt(2.0) * a0)
+
+
+def trailing_edge(geom):
+    te = geom.get("trailing_edge", "round")
+    if te not in ("round", "sharp"):
+        raise ValueError("geometry.trailing_edge は round か sharp")
+    return te
+
+
 def half_thickness(geom, xi):
+    if trailing_edge(geom) == "sharp":
+        a0, b, c = sharp_coeffs(geom)
+        xi = np.clip(xi, 0.0, 1.0)
+        return a0 * np.sqrt(xi) * (1.0 - xi) + (b + c * xi) * xi * (1.0 - xi)
     a0, b = thickness_coeffs(geom)
     return a0 * np.sqrt(np.clip(xi * (1.0 - xi), 0.0, None)) + b * xi * (1.0 - xi)
 
@@ -42,12 +68,19 @@ def ref_area(geom):
 
 
 def generate(out_dir, delta_deg, geom=GEOMETRY, domain=DOMAIN, h_fin=0.012, h_edge=0.001, algo2d=6, threads=1,
-             boundary_layer=None, reynolds=None):
+             boundary_layer=None, reynolds=None, element="tet"):
     """格子を作り、out_dir に mesh.su2 と mesh.json を書く。mesh.json の内容を返す。
 
     boundary_layer（prism.BL_DEFAULTS の形の dict）を与えると、翼面にプリズム層を付けた格子を作る（prism.py）。
     翼面の三角形格子は、プリズム層がないときと同じものになる。
+    element="hex" なら、四面体の格子を細分して 6 面体だけの格子にする（h_fin と h_edge は細分前の格子幅）。
     """
+    if trailing_edge(geom) != "round":
+        raise ValueError("尖った後縁（geometry.trailing_edge=sharp）は meshes.element=structured でだけ使える")
+    if element not in ("tet", "hex"):
+        raise ValueError(f"element は tet か hex: {element}")
+    if element == "hex" and boundary_layer is not None:
+        raise ValueError("element=hex とプリズム層は一緒に使えない")
     import gmsh
 
     out_dir = Path(out_dir)
@@ -65,6 +98,8 @@ def generate(out_dir, delta_deg, geom=GEOMETRY, domain=DOMAIN, h_fin=0.012, h_ed
                                   boundary_layer, reynolds, threads)
             info = dict(delta_deg=delta_deg, h_fin=h_fin, h_edge=h_edge, algo2d=algo2d, threads=threads,
                         **info, gmsh=gmsh.__version__)
+        elif element == "hex":
+            info = _hex_mesh(gmsh, out_dir, delta_deg, fin_s, h_fin, h_edge, algo2d, threads)
         else:
             info = _tet_mesh(gmsh, out_dir, delta_deg, fin_s, h_fin, h_edge, algo2d, threads)
     finally:
@@ -177,3 +212,53 @@ def _tet_mesh(gmsh, out_dir, delta_deg, fin_s, h_fin, h_edge, algo2d, threads):
                 nodes=len(gmsh.model.mesh.getNodes()[0]), tets=len(tets), fin_nodes=len(fin_nodes),
                 fin_triangles=n_tri, min_sicn=float(np.min(quality)), gmsh=gmsh.__version__)
     return info
+
+
+def _hex_mesh(gmsh, out_dir, delta_deg, fin_s, h_fin, h_edge, algo2d, threads):
+    """四面体の格子を細分した 6 面体だけの格子（Euler 用）。品質（minSICN）が 0 以下の要素があれば止める。"""
+    gmsh.option.setNumber("Mesh.SubdivisionAlgorithm", 2)
+    gmsh.model.mesh.generate(3)
+    types = gmsh.model.mesh.getElementTypes(3)
+    if list(types) != [5]:
+        raise RuntimeError(f"6 面体以外の要素がある（Gmsh の要素型 {list(types)}）")
+    hexes = gmsh.model.mesh.getElementsByType(5)[0]
+    quality = gmsh.model.mesh.getElementQualities(hexes.tolist(), "minSICN")
+    if quality.min() <= 0:
+        raise RuntimeError(f"品質が 0 以下の 6 面体が {int((quality <= 0).sum())} 個ある（縁まわりの格子幅を細かくする）")
+    gmsh.write(str(out_dir / "mesh.su2"))
+    fin_nodes, n_quad = set(), 0
+    for s in fin_s:
+        types, _, conn = gmsh.model.mesh.getElements(2, s)
+        if list(types) != [3]:
+            raise RuntimeError(f"翼面に四角形以外の要素がある（Gmsh の要素型 {list(types)}）")
+        n_quad += len(conn[0]) // 4
+        fin_nodes.update(conn[0].tolist())
+    return dict(delta_deg=delta_deg, h_fin=h_fin, h_edge=h_edge, algo2d=algo2d, threads=threads, element="hex",
+                nodes=len(gmsh.model.mesh.getNodes()[0]), hexes=len(hexes), fin_nodes=len(fin_nodes),
+                fin_quads=n_quad, min_sicn=float(quality.min()), sicn_p01=float(np.percentile(quality, 0.1)),
+                gmsh=gmsh.__version__)
+
+
+def rotate_su2(src, dst, angle_deg, hinge_x):
+    """SU2 の格子（ASCII）の全節点を、舵軸（y 軸に平行、x=hinge_x、z=0）まわりに angle_deg 回して書く。
+
+    要素と境界はそのまま写すので、翼・格子・箱の相対的な位置は元と同じになる。向きは舵角と同じ（y 軸まわりの
+    右ねじ、正で前縁が +z 側に上がる）。y 座標は変わらないので、対称面 (y=0) はそのまま残る。(節点数, y=0 の節点数) を返す。
+    """
+    from .remap import rotate
+
+    n = n_sym = None
+    with open(src) as fin, open(dst, "w") as out:
+        for line in fin:
+            out.write(line)
+            if line.startswith("NPOIN="):
+                n = int(line.split("=")[1].split()[0])
+                data = np.loadtxt([fin.readline() for _ in range(n)], ndmin=2)
+                xyz = rotate(data[:, :3], [hinge_x, 0.0, 0.0], [0.0, 1.0, 0.0], angle_deg)
+                y0 = data[:, 1] == 0.0
+                xyz[y0, 1] = 0.0  # 対称面の節点は y=0 のまま（丸め誤差を残さない）
+                n_sym = int(y0.sum())
+                np.savetxt(out, np.column_stack([xyz, data[:, 3]]), fmt="%.17g %.17g %.17g %d")
+    if n is None:
+        raise RuntimeError(f"{src} に NPOIN がない")
+    return n, n_sym

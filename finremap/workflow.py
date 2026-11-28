@@ -18,6 +18,7 @@ import argparse
 import copy
 import csv
 import hashlib
+import importlib.util
 import json
 import os
 import shutil
@@ -28,26 +29,41 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-MODULES = ["__init__.py", "workflow.py", "mesh.py", "prism.py", "vtu.py", "remap.py", "analysis.py", "parts.py"]
+MODULES = ["__init__.py", "workflow.py", "mesh.py", "prism.py", "structured.py", "vtu.py", "remap.py", "analysis.py",
+           "parts.py"]
 
 DEFAULTS = dict(
     output_root="runs",
     geometry=dict(root_chord=1.0, tip_chord=0.5, span=0.8, tip_le_x=0.35, thickness_ratio=0.06,
-                  edge_radius_ratio=0.005, edge_zone=0.03, hinge_x=0.45),
+                  edge_radius_ratio=0.005, edge_zone=0.03, hinge_x=0.45, trailing_edge="round"),
     domain=dict(x=[-2.0, 5.0], y_max=3.0, z=[-3.0, 3.0], h_far=0.5),
     flow=dict(mach=2.0, pressure=101325.0, temperature=288.15, reynolds=None),
-    meshes=dict(threads=1, reference=dict(h_fin=0.012, h_edge=0.001, algo2d=6), deflections=[], boundary_layer=None),
-    solver=dict(iter=3000, limiter_iter=400, residual_target=-8.0, cfl=[5.0, 50.0], volume_output=False),
+    meshes=dict(threads=1, reference=dict(h_fin=0.012, h_edge=0.001, algo2d=6), deflections=[], boundary_layer=None,
+                element="tet", rotated_reference=False),
+    solver=dict(iter=3000, limiter_iter=400, residual_target=-8.0, cfl=[5.0, 50.0], volume_output=False, plateau=None,
+                flux="ROE", output_freq=None),
     execution=dict(backend="pbs", ranks=8, su2_cfd="SU2_CFD", mpirun=["mpirun", "-np", "{ranks}"], python="python3",
-                   setup=[], case_time_limit_s=None, local_exclusive=True,
+                   setup=[], case_time_limit_s=None, campaign_time_limit_s=None, local_exclusive=True,
                    container=dict(engine="podman", image=None, options=[]),
                    pbs=dict(qsub="qsub", queue=None, resources=["select=1:ncpus=8:mpiprocs=8"], job_prefix="fin",
                             extra_directives=[], analysis_queue=None, analysis_resources=["select=1:ncpus=1"])),
+    analysis=dict(quad_split="center"),  # 補間で元格子の四角形を三角形に分ける方法（analysis.QUAD_SPLITS）
 )
+
+# meshes.element="structured"（翼端なしの構造格子、structured.py）では、格子と計算領域の既定値をこれに替える
+STRUCTURED_REFERENCE = dict(n_around=384, n_normal=81, n_span=65, wall_spacing=5e-4, normal_blend=0.5, tangent_scale=0.75)
+STRUCTURED_DOMAIN = dict(radius=3.0, center_x=0.5)
 
 # プリズム層の既定値（prism.py の説明を参照）。meshes.boundary_layer に dict を書くと、この値に上書きして使う
 BL_DEFAULTS = dict(layers=15, ratio=1.2, thickness_coeff=7.0, t_min=0.003, t_te=0.005, te_zone=0.2,
                    root_blend=0.15, smooth_iter=30)
+
+
+# solver.flux に書ける流れの流束。AUSM 系（SLAU2、AUSMPLUSUP2）は陰解法のヤコビアンを正確なものにする
+# （SU2 の既定の近似ヤコビアンでは、AUSM 系への切り替えで非物理点が出ることがある）
+FLUXES = ("ROE", "SLAU2", "AUSMPLUSUP2", "HLLC")
+QUAD_SPLITS = ("center", "diag02", "diag13", "short")  # analysis.QUAD_SPLITS と同じ（ここでは numpy を読まない）
+AUSM_FAMILY = ("SLAU2", "AUSMPLUSUP2")
 
 
 class Cancelled(Exception):
@@ -131,10 +147,19 @@ BREAKDOWN_FILENAME= forces_breakdown.dat"""
 
 def cfg_text(plan, aoa):
     flow, sol, geo = plan["flow"], plan["solver"], plan["geometry"]
+    tipless = plan["meshes"]["ref"].get("element") == "structured"
+    mount = (f"翼端なし（y=0 と y={geo['span']} の両方が対称面）" if tipless else "翼は対称面 (y=0) に取り付け")
     area = 0.5 * (geo["root_chord"] + geo["tip_chord"]) * geo["span"]
     files = "( RESTART, SURFACE_PARAVIEW" + (", PARAVIEW )" if sol["volume_output"] else " )")
+    flux = sol.get("flux", "ROE")
+    freq = sol.get("output_freq") or sol["iter"]
+    # 途中の出力（output_freq < iter）では、体積の出力だけ反復ごとに別の名前で残す（flow_<反復>.vtu）。
+    # restart と surface_flow.vtu は上書きして、最後のものを解析に使う
+    extra = (["USE_ACCURATE_FLUX_JACOBIANS= YES"] if flux in AUSM_FAMILY else []) + \
+        (["WRT_VOLUME_OVERWRITE= NO"] if sol["volume_output"] and freq < sol["iter"] else [])
+    fields = "COORDINATES, SOLUTION, PRIMITIVE" + (", RESIDUAL, LIMITER" if sol["volume_output"] else "")
     kind = "Euler" if flow.get("reynolds") is None else f"層流 Navier-Stokes（Re={flow['reynolds']:g}、断熱壁）"
-    return f"""% 全遊動翼単体 {kind}。翼は対称面 (y=0) に取り付け。舵軸は y 軸に平行で x={geo['hinge_x']}。
+    return f"""% 全遊動翼単体 {kind}。{mount}。舵軸は y 軸に平行で x={geo['hinge_x']}。
 {physics_text(plan)}
 MATH_PROBLEM= DIRECT
 RESTART_SOL= NO
@@ -156,12 +181,12 @@ MARKER_FAR= ( far )
 MARKER_PLOTTING= ( fin )
 MARKER_MONITORING= ( fin )
 NUM_METHOD_GRAD= WEIGHTED_LEAST_SQUARES
-CONV_NUM_METHOD_FLOW= ROE
+CONV_NUM_METHOD_FLOW= {flux}
 MUSCL_FLOW= YES
 SLOPE_LIMITER_FLOW= VENKATAKRISHNAN
 VENKAT_LIMITER_COEFF= 0.05
 LIMITER_ITER= {sol['limiter_iter']}
-TIME_DISCRE_FLOW= EULER_IMPLICIT
+{chr(10).join(extra) + chr(10) if extra else ''}TIME_DISCRE_FLOW= EULER_IMPLICIT
 CFL_NUMBER= {sol['cfl'][0]}
 CFL_ADAPT= YES
 CFL_ADAPT_PARAM= ( 0.5, 1.2, {sol['cfl'][0]}, {sol['cfl'][1]} )
@@ -181,9 +206,9 @@ CONV_FILENAME= history
 RESTART_FILENAME= restart_flow
 VOLUME_FILENAME= flow
 SURFACE_FILENAME= surface_flow
-OUTPUT_WRT_FREQ= {sol['iter']}
+OUTPUT_WRT_FREQ= {freq}
 OUTPUT_FILES= {files}
-VOLUME_OUTPUT= ( COORDINATES, SOLUTION, PRIMITIVE )
+VOLUME_OUTPUT= ( {fields} )
 HISTORY_OUTPUT= ( ITER, RMS_RES, AERO_COEFF, CFL_NUMBER, LINEAR_SOLVER, NONPHYSICAL_POINTS )
 SCREEN_OUTPUT= ( INNER_ITER, RMS_DENSITY, LIFT, DRAG, MOMENT_Y, AVG_CFL )
 SCREEN_WRT_FREQ_INNER= 50
@@ -209,7 +234,12 @@ def container_record(c):
 
 def prepare(config_path, skip_image_check=False):
     config_path = Path(config_path).resolve()
-    cfg = merge(copy.deepcopy(DEFAULTS), load(config_path))  # 下で cfg の中を書き換えるので、既定値を写す
+    raw = load(config_path)
+    base = copy.deepcopy(DEFAULTS)  # 下で cfg の中を書き換えるので、既定値を写す
+    if raw.get("meshes", {}).get("element") == "structured":
+        base["meshes"]["reference"] = dict(STRUCTURED_REFERENCE)
+        base["domain"] = dict(STRUCTURED_DOMAIN)
+    cfg = merge(base, raw)
     name = cfg.get("name", "")
     require(name and all(z.isalnum() or z in "-_." for z in name), "name は英数字と - _ . だけにする")
     require(cfg["meshes"]["deflections"], "meshes.deflections に舵角を 1 つ以上書く")
@@ -220,6 +250,26 @@ def prepare(config_path, skip_image_check=False):
         require(isinstance(bl, dict), "meshes.boundary_layer は項目の dict、または null（四面体だけ）")
         require(re is not None, "meshes.boundary_layer は粘性計算（flow.reynolds あり）でだけ使える")
         bl = merge(BL_DEFAULTS, bl, "meshes.boundary_layer.")
+    element = cfg["meshes"]["element"]
+    require(element in ("tet", "hex", "structured"), "meshes.element は tet、hex、structured のどれか")
+    if element == "structured":
+        require(re is None, "meshes.element=structured は Euler（flow.reynolds は null）でだけ使える")
+    require(cfg["geometry"]["trailing_edge"] in ("round", "sharp"), "geometry.trailing_edge は round か sharp")
+    require(cfg["geometry"]["trailing_edge"] == "round" or element == "structured",
+            "geometry.trailing_edge=sharp は meshes.element=structured でだけ使える")
+    require(cfg["analysis"]["quad_split"] in QUAD_SPLITS, f"analysis.quad_split は {', '.join(QUAD_SPLITS)} のどれか")
+    sol = cfg["solver"]
+    require(sol["flux"] in FLUXES, f"solver.flux は {', '.join(FLUXES)} のどれか")
+    require(isinstance(sol["limiter_iter"], int) and sol["limiter_iter"] >= 0,
+            "solver.limiter_iter は 0 以上の整数（iter 以上にすると制限関数を固定しない）")
+    of = sol["output_freq"]
+    require(of is None or (isinstance(of, int) and 0 < of <= sol["iter"]), "solver.output_freq は 1〜iter の整数、または null")
+    plateau = cfg["solver"].get("plateau")
+    if plateau is not None:
+        keys = {"window", "max_rel_drift", "max_nonphysical", "max_rms_rho"}
+        require(isinstance(plateau, dict) and set(plateau) == keys, f"solver.plateau のキーは {sorted(keys)}")
+        require(0 < plateau["window"] < cfg["solver"]["iter"], "solver.plateau.window は 0 より大きく iter より小さい")
+    require(element == "tet" or bl is None, "meshes.element=hex とプリズム層（meshes.boundary_layer）は一緒に使えない")
     run = (config_path.parent / cfg["output_root"] / name).resolve()
     require(not run.exists(), f"{run} は既にある。上書きしない（name を変えるか、フォルダを移す）")
 
@@ -228,20 +278,33 @@ def prepare(config_path, skip_image_check=False):
     for d in cfg["meshes"]["deflections"]:
         tag = deg_tag(d["deg"])
         require(d["deg"] != 0 and f"d{tag}" not in meshes, f"舵角 {d['deg']} は使えない（0 または重複）")
-        meshes[f"d{tag}"] = dict(delta_deg=float(d["deg"]), **{**cfg["meshes"]["reference"],
-                                                               **{k: v for k, v in d.items() if k != "deg"}})
+        extra = {k: v for k, v in d.items() if k != "deg"}
+        unknown = set(extra) - set(cfg["meshes"]["reference"])
+        require(not unknown, f"meshes.deflections に未知の項目がある: {sorted(unknown)}")
+        meshes[f"d{tag}"] = dict(delta_deg=float(d["deg"]), **{**cfg["meshes"]["reference"], **extra})
         src, ref = f"d{tag}-a00", f"ref-a{tag}"
         cases[ref] = dict(mesh="ref", aoa_deg=float(d["deg"]), delta_deg=0.0)
         cases[src] = dict(mesh=f"d{tag}", aoa_deg=0.0, delta_deg=float(d["deg"]))
         order += [ref, src]
         pairs.append(dict(source=src, reference=ref, delta_deg=float(d["deg"])))
+        if cfg["meshes"]["rotated_reference"]:  # 基準格子を箱ごと舵角だけ回した格子で、迎角 0 の解（座標系をそろえた比べる相手）
+            rot = f"rot{tag}-a00"
+            meshes[f"rot{tag}"] = dict(delta_deg=float(d["deg"]), rotate_from="ref")
+            cases[rot] = dict(mesh=f"rot{tag}", aoa_deg=0.0, delta_deg=float(d["deg"]))
+            order.append(rot)
+            pairs[-1]["reference_rotated"] = rot
     for m in meshes.values():
-        m["boundary_layer"] = bl
+        if element == "structured":
+            require(m.get("rotate_from") or (m["n_around"] % 2 == 0 and min(m["n_normal"], m["n_span"]) >= 2),
+                    "structured の n_around は偶数、n_normal と n_span は 2 以上")
+        if "rotate_from" not in m:
+            m["boundary_layer"] = bl
+            m["element"] = element
 
     plan = dict(name=name, created=time.strftime("%Y-%m-%dT%H:%M:%S%z"), config=config_path.name,
                 geometry=cfg["geometry"], domain=cfg["domain"], flow=cfg["flow"], solver=cfg["solver"],
                 mesh_threads=cfg["meshes"]["threads"], meshes=meshes, cases=cases, order=order, pairs=pairs,
-                execution=cfg["execution"])
+                execution=cfg["execution"], analysis=cfg["analysis"])
     c = cfg["execution"]["container"]
     if not c["image"]:
         plan["execution"]["container"] = None
@@ -279,12 +342,34 @@ def make_meshes(run):
             log(f"{mid}: 既にある（作り直さない）")
             continue
         t0 = time.time()
-        info = mesh_mod.generate(out, m["delta_deg"], plan["geometry"], plan["domain"], m["h_fin"], m["h_edge"],
-                                 m["algo2d"], plan["mesh_threads"], m.get("boundary_layer"), plan["flow"]["reynolds"])
+        if "rotate_from" in m:
+            src = run / "meshes" / m["rotate_from"]
+            require((src / "mesh.json").exists(), f"{mid}: 回す元の格子 {m['rotate_from']} がない")
+            out.mkdir(parents=True)
+            n, n_sym = mesh_mod.rotate_su2(src / "mesh.su2", out / "mesh.su2", m["delta_deg"], plan["geometry"]["hinge_x"])
+            info = dict(load(src / "mesh.json"), delta_deg=m["delta_deg"], rotated_from=m["rotate_from"],
+                        rotated_from_sha256=load(src / "mesh.json")["sha256"], sym_nodes=n_sym)
+            info["sha256"] = sha(out / "mesh.su2")
+            dump(out / "mesh.json", info)
+            log(f"{mid}: {m['rotate_from']} の {n} 節点を箱ごと {m['delta_deg']:g} deg 回した ({time.time() - t0:.0f} s)")
+            continue
+        if m.get("element") == "structured":
+            from . import structured
+
+            spec = {k: m[k] for k in STRUCTURED_REFERENCE}
+            info = structured.generate(out, m["delta_deg"], plan["geometry"], plan["domain"], spec)
+        else:
+            info = mesh_mod.generate(out, m["delta_deg"], plan["geometry"], plan["domain"], m["h_fin"], m["h_edge"],
+                                     m["algo2d"], plan["mesh_threads"], m.get("boundary_layer"),
+                                     plan["flow"]["reynolds"], m.get("element", "tet"))
         info["sha256"] = sha(out / "mesh.su2")
         dump(out / "mesh.json", info)
         log(f"{mid}: 舵角 {m['delta_deg']:g} deg, 翼面 {info['fin_nodes']} 節点, 全体 {info['nodes']} 節点"
-            + (f"（プリズム {info['prisms']}、四面体 {info['tets']}）" if "prisms" in info else "") + " "
+            + (f"（プリズム {info['prisms']}、四面体 {info['tets']}）" if "prisms" in info else "")
+            + (f"（6 面体 {info['hexes']}、最小 SICN {info['min_sicn']:.3f}）" if "min_sicn" in info and "hexes" in info
+               else "")
+            + (f"（構造格子の 6 面体 {info['hexes']}、規格化ヤコビアンの最小 {info['min_scaled_jacobian']:.3f}）"
+               if "min_scaled_jacobian" in info else "") + " "
             f"({time.time() - t0:.0f} s)")
 
 
@@ -346,9 +431,19 @@ def submit(run, backend=None, only=None, dry_run=False):
 
     if backend == "local":
         require(not dry_run, "--dry-run は pbs 用")
+        # run-case の判定（plateau）と analyze は、この Python で numpy と scipy を使う。計算の後で止まらないよう先に確かめる
+        missing = [m for m in ("numpy", "scipy") if importlib.util.find_spec(m) is None]
+        require(not missing, f"この Python（{sys.executable}）に {', '.join(missing)} がない。入っている環境の Python で実行する")
         if plan["execution"]["local_exclusive"]:
             require(not solver_processes(), "この計算機で別の SU2 / mpirun が動いている。終わってから実行する")
+        limit, t_start = plan["execution"].get("campaign_time_limit_s"), time.time()
         for c in cases:
+            if limit is not None and time.time() - t_start >= limit:  # 全体の上限を過ぎたら、残りのケースは始めない
+                log(f"{c}: 全体の上限 {limit} s を過ぎたので始めない")
+                with (run / "status.jsonl").open("a") as f:
+                    f.write(json.dumps(dict(case=c, status="skipped_campaign_limit", time=time.strftime("%Y-%m-%dT%H:%M:%S%z")),
+                                       ensure_ascii=False) + "\n")
+                continue
             ledger["cases"][c] = dict(backend="local", submitted_unix=time.time())
             dump(ledger_path, ledger)
             with (run / "pbs" / f"{c}.out").open("w") as out:
@@ -356,8 +451,18 @@ def submit(run, backend=None, only=None, dry_run=False):
                                     stdout=out, stderr=subprocess.STDOUT, cwd=run, env=env).returncode
             ledger["cases"][c]["returncode"] = rc
             dump(ledger_path, ledger)
-            sp = run / "cases" / c / "state.json"
+            sp, rp = run / "cases" / c / "state.json", run / "cases" / c / "run.json"
             log(f"{c}: 終了コード {rc}, {load(sp).get('outcome') if sp.exists() else '未開始（pbs/' + c + '.out を見る）'}")
+            r = load(rp) if rp.exists() else {}
+            fin = r.get("final", {})
+            with (run / "status.jsonl").open("a") as f:  # 1 ケース 1 行の状態（計算中に読むのはこれだけにする）
+                f.write(json.dumps(dict(case=c, status=r.get("outcome", "not_started"), returncode=rc,
+                                        exit_code=r.get("exit_code"), iter=fin.get("iter"), rms_rho=fin.get("rms_rho"),
+                                        wall_s=r.get("wall_s"), time=time.strftime("%Y-%m-%dT%H:%M:%S%z")),
+                                   ensure_ascii=False) + "\n")
+        if only:  # 一部のケースだけ流したときは、組がそろわないので analyze を走らせない
+            log("--only なので analyze は走らせない")
+            return
         with (run / "pbs" / "analyze.out").open("w") as out:
             rc = subprocess.run([sys.executable, "-m", "finremap.workflow", "analyze", str(run)],
                                 stdout=out, stderr=subprocess.STDOUT, cwd=run, env=env).returncode
@@ -394,6 +499,33 @@ def submit(run, backend=None, only=None, dry_run=False):
 
 
 # ----------------------------------------------------------------------------- run-case
+
+USABLE_OUTCOMES = ("converged", "unconverged", "plateau")
+
+
+def plateau_check(path, final, crit):
+    """残差が目標に届かないまま止まった解を、力の定常で判定する（solver.plateau）。
+
+    crit: window（最後の何反復を見るか）、max_rel_drift（その間の CL と CD の、最終値からの相対変化の最大の上限）、
+    max_nonphysical（最終反復の非物理点の数の上限）、max_rms_rho（最終反復の log10 rms[Rho] の上限）。
+    CMy は値が小さく相対変化が大きく出るので、判定に使わず記録だけする。
+    """
+    import numpy as np
+
+    with open(path, newline="") as f:
+        rows = list(csv.reader(f))
+    keys = [k.strip().strip('"') for k in rows[0]]
+    tail = rows[1:][-int(crit["window"]):]
+    drift = {}
+    for k in ("CL", "CD", "CMy"):
+        v = np.array([float(r[keys.index(k)]) for r in tail])
+        drift[k] = float(np.max(np.abs(v - v[-1])) / max(abs(v[-1]), 1e-30))
+    passed = (len(tail) == int(crit["window"]) and max(drift["CL"], drift["CD"]) <= crit["max_rel_drift"]
+              and (final.get("nonphysical") or 0) <= crit["max_nonphysical"]
+              and final.get("rms_rho", 0.0) <= crit["max_rms_rho"])
+    return dict(criteria=crit, window_iters=len(tail), rel_drift=drift, nonphysical=final.get("nonphysical"),
+                rms_rho=final.get("rms_rho"), passed=bool(passed))
+
 
 def last_history(path):
     with open(path, newline="") as f:
@@ -473,10 +605,15 @@ def run_case(run, cid):
     final = last_history(cwd / "history.csv") if (cwd / "history.csv").exists() else {}
     if status != "finished":
         outcome = status
-    elif rc != 0 or not (cwd / "surface_flow.vtu").exists() or final.get("nonphysical"):
+    elif rc != 0 or not (cwd / "surface_flow.vtu").exists():
         outcome = "failed"
+    elif not final.get("nonphysical") and final.get("rms_rho", 0.0) <= plan["solver"]["residual_target"] + 1e-9:
+        outcome = "converged"
+    elif plan["solver"].get("plateau"):
+        record["plateau_check"] = check = plateau_check(cwd / "history.csv", final, plan["solver"]["plateau"])
+        outcome = "plateau" if check["passed"] else "failed"
     else:
-        outcome = "converged" if final.get("rms_rho", 0.0) <= plan["solver"]["residual_target"] + 1e-9 else "unconverged"
+        outcome = "failed" if final.get("nonphysical") else "unconverged"
     record.update(exit_code=rc, wall_s=round(time.time() - t0, 1), final=final, outcome=outcome)
     if (cwd / "forces_breakdown.dat").exists():  # 粘性計算のときだけ出力させている
         record["forces_breakdown"] = forces_breakdown(cwd / "forces_breakdown.dat")
@@ -484,7 +621,7 @@ def run_case(run, cid):
     dump(state_path, dict(status="done", outcome=outcome, exit_code=rc, finished=time.strftime("%Y-%m-%dT%H:%M:%S%z")))
     log(f"{cid}: {outcome}（終了コード {rc}, {record['wall_s']} s, 反復 {final.get('iter')}, "
         f"log10 rms[Rho] {final.get('rms_rho')}）")
-    return 0 if outcome in ("converged", "unconverged") else 1
+    return 0 if outcome in USABLE_OUTCOMES else 1
 
 
 def archive_case(run, cid, confirm_not_running=False):

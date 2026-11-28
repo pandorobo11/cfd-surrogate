@@ -1,0 +1,90 @@
+{
+ "name": "fin-round-m2-hex",
+ "output_root": "runs",
+ "geometry": {
+  "root_chord": 1.0,
+  "tip_chord": 0.5,
+  "span": 0.8,
+  "tip_le_x": 0.35,
+  "thickness_ratio": 0.06,
+  "edge_radius_ratio": 0.005,
+  "edge_zone": 0.03,
+  "hinge_x": 0.45
+ },
+ "flow": {
+  "mach": 2.0,
+  "pressure": 101325.0,
+  "temperature": 288.15
+ },
+ "meshes": {
+  "threads": 4,
+  "element": "hex",
+  "rotated_reference": true,
+  "reference": {
+   "h_fin": 0.03,
+   "h_edge": 0.003,
+   "algo2d": 6
+  },
+  "deflections": [
+   {
+    "deg": 5,
+    "h_fin": 0.032,
+    "h_edge": 0.0032,
+    "algo2d": 6
+   },
+   {
+    "deg": 10,
+    "h_fin": 0.028,
+    "h_edge": 0.0028,
+    "algo2d": 6
+   }
+  ]
+ },
+ "solver": {
+  "iter": 1000,
+  "limiter_iter": 400,
+  "residual_target": -8.0,
+  "cfl": [
+   5.0,
+   50.0
+  ],
+  "volume_output": false,
+  "plateau": {
+   "window": 200,
+   "max_rel_drift": 0.0002,
+   "max_nonphysical": 10,
+   "max_rms_rho": -5.5
+  }
+ },
+ "execution": {
+  "backend": "pbs",
+  "ranks": 8,
+  "su2_cfd": "SU2_CFD",
+  "mpirun": [
+   "mpirun",
+   "-np",
+   "{ranks}"
+  ],
+  "python": "python3",
+  "setup": [],
+  "container": {
+   "engine": "podman",
+   "image": "localhost/su2:8.5.0",
+   "options": [
+    "--shm-size=2g",
+    "--security-opt=label=disable"
+   ]
+  },
+  "pbs": {
+   "queue": "calc_8p",
+   "resources": [
+    "select=1:ncpus=8:mpiprocs=8"
+   ],
+   "job_prefix": "fin",
+   "analysis_queue": null,
+   "analysis_resources": [
+    "select=1:ncpus=1"
+   ]
+  }
+ }
+}

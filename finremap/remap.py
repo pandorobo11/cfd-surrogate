@@ -3,6 +3,7 @@
 補間は、問い合わせる点から元格子の三角形面上の最近接点を求め、その重心座標で頂点の値を平均する。
 三角形ごとの値（セル中心の値）は、セル中心を頂点とする三角形格子（centroid_mesh）を作って同じように補間する
 （map_cell_values）。
+四角形の面は、三角形に分ける（split_quads）か、双一次の面に投影して形状関数で補間する（map_bilinear）。
 """
 import numpy as np
 from scipy.spatial import cKDTree
@@ -76,39 +77,205 @@ def map_nearest(src_points, src_values, query):
     return src_values[cKDTree(src_points).query(query)[1]]
 
 
+def _project(points, cells, values, query, query_normals, cell_normals, closest, k, chunk, min_cos, k_max):
+    """セル（三角形か四角形）への最近接点で補間する共通部分。最も近いセルを見落とさない。
+
+    1. 中心が近い k 個のセルを調べる。最も近い距離を d、k 番目の中心までの距離を D とする。
+    2. セルを、中心から頂点までの距離 r で 2 倍刻みのクラスに分ける。クラスの r の最大を R とすると、
+       中心が d + R より遠いセルは d より近くなれない。d + R ≤ D なら、そのクラスのセルで調べ残したものはない。
+       そうでない点（細長いセルや大きいセルの近く）だけ、そのクラスの中心が近い順に、k 番目の中心までの距離が
+       d + R 以上になるまで候補を 4 倍ずつ増やして調べる（k_max まで）。
+    """
+    values = np.asarray(values, float)
+    P = points[cells]
+    centers = P.mean(axis=1)
+    radius = np.linalg.norm(P - centers[:, None], axis=2).max(axis=1)
+    nv = cells.shape[1]
+    budget = chunk * k  # 一度に調べる（点, 候補）の組の数
+    best_d = np.full(len(query), np.inf)
+    best_c = np.full(len(query), -1, np.int64)
+    best_w = np.zeros((len(query), nv))
+
+    def search(tree, ids, rows_all, kk, R=None):
+        """rows_all の点について、tree の中心が近い kk 個を調べて最良を更新する。R を与えると、まだ足りない点を返す。"""
+        unsure, dkk = [], np.empty(len(rows_all))
+        step = max(1, budget // kk)
+        for s in range(0, len(rows_all), step):
+            rows = rows_all[s:s + step]
+            dk, cand = tree.query(query[rows], k=kk)
+            dk, cand = dk.reshape(len(rows), kk), ids[cand.reshape(len(rows), kk)]
+            dist, w = closest(query[rows], P[cand])
+            if cell_normals is not None:
+                back = np.einsum("nkd,nd->nk", cell_normals[cand], query_normals[rows]) < min_cos
+                dist = np.where(back, np.inf, dist)
+            b = np.argmin(dist, axis=1)
+            r = np.arange(len(rows))
+            d = dist[r, b]
+            better = d < best_d[rows]
+            best_d[rows[better]] = d[better]
+            best_c[rows[better]] = cand[r, b][better]
+            best_w[rows[better]] = w[r, b][better]
+            dkk[s:s + step] = dk[:, -1]
+            if R is not None:
+                unsure.append(rows[dk[:, -1] < best_d[rows] + R])
+        return dkk, (np.concatenate(unsure) if unsure else np.empty(0, np.int64))
+
+    all_ids = np.arange(len(cells))
+    k0 = min(k, len(cells))
+    D, _ = search(cKDTree(centers), all_ids, np.arange(len(query)), k0)
+    if k0 < len(cells):
+        level = np.floor(np.log2(np.maximum(radius, 1e-300) / max(radius.min(), 1e-300))).astype(np.int64)
+        for lv in np.unique(level):
+            ids = np.flatnonzero(level == lv)
+            R = float(radius[ids].max())
+            todo = np.flatnonzero(~(best_d + R <= D))
+            if not len(todo):
+                continue
+            tree = cKDTree(centers[ids])
+            reach = np.where(np.isfinite(best_d[todo]), best_d[todo] + R, np.inf)
+            todo = todo[tree.query_ball_point(query[todo], reach, return_length=True) > 0]
+            kk, cap = min(k, len(ids)), min(max(k_max, k), len(ids))
+            while len(todo):
+                _, unsure = search(tree, ids, todo, kk, R)
+                if kk >= cap:
+                    break
+                todo, kk = unsure, min(4 * kk, cap)
+    out = np.einsum("nj,nj...->n...", best_w, values[cells[np.maximum(best_c, 0)]])
+    out[~np.isfinite(best_d)] = np.nan
+    best_c[~np.isfinite(best_d)] = -1
+    return out, best_d, best_c, best_w
+
+
+def _closest_triangles(q, P):
+    w = closest_point_barycentric(q[:, None, :], P[..., 0, :], P[..., 1, :], P[..., 2, :])
+    return np.linalg.norm(np.einsum("nkj,nkjd->nkd", w, P) - q[:, None, :], axis=-1), w
+
+
 def map_barycentric(src_points, src_tri, src_values, query, query_normals=None, k=24, chunk=20000,
-                    min_cos=0.0, return_index=False):
+                    min_cos=0.0, return_index=False, k_max=1536):
     """最近接点を三角形面上に投影し、重心座標で補間する。
 
     src_values は節点ごとのスカラー (N,) か、複数の成分 (N, C)。成分はそれぞれ独立に補間する。
     query_normals を渡すと、法線との内積が min_cos 未満の三角形（既定の 0 では裏面）を候補から外す。
-    候補は、重心が近い k 個の三角形。戻り値は (補間値, 投影距離)。候補がすべて外れた点は、値を NaN、距離を inf にする。
+    候補は、重心が近い k 個の三角形。その外にもっと近い三角形がありうる点は、候補を k_max 個まで増やす（_project）。
+    戻り値は (補間値, 投影距離)。候補がすべて外れた点は、値を NaN、距離を inf にする。
     return_index なら、選んだ三角形の番号（外れた点は -1）と重心座標 (M, 3) も返す。
     """
-    src_values = np.asarray(src_values, float)
-    tree = cKDTree(src_points[src_tri].mean(axis=1))
+    src_points, src_tri = np.asarray(src_points, float), np.asarray(src_tri, np.int64)
     fn = face_normals_areas(src_points, src_tri)[0] if query_normals is not None else None
-    k = min(k, len(src_tri))
-    values, dists = np.empty((len(query),) + src_values.shape[1:]), np.empty(len(query))
-    index, weights = np.empty(len(query), np.int64), np.empty((len(query), 3))
-    for s in range(0, len(query), chunk):
-        q = query[s:s + chunk]
-        cand = tree.query(q, k=k)[1].reshape(len(q), k)
-        v = src_points[src_tri[cand]]  # (n, k, 3, 3)
-        w = closest_point_barycentric(q[:, None, :], v[:, :, 0], v[:, :, 1], v[:, :, 2])
-        dist = np.linalg.norm(np.einsum("nkj,nkjd->nkd", w, v) - q[:, None, :], axis=-1)
-        if fn is not None:
-            back = np.einsum("nkd,nd->nk", fn[cand], query_normals[s:s + chunk]) < min_cos
-            dist = np.where(back, np.inf, dist)
-        best = np.argmin(dist, axis=1)
-        rows = np.arange(len(q))
-        d = dist[rows, best]
-        val = np.einsum("nj,nj...->n...", w[rows, best], src_values[src_tri[cand[rows, best]]])
-        val[~np.isfinite(d)] = np.nan
-        values[s:s + chunk] = val
-        dists[s:s + chunk] = d
-        index[s:s + chunk] = np.where(np.isfinite(d), cand[rows, best], -1)
-        weights[s:s + chunk] = w[rows, best]
+    values, dists, index, weights = _project(src_points, src_tri, src_values, np.asarray(query, float),
+                                             query_normals, fn, _closest_triangles, k, chunk, min_cos, k_max)
+    if return_index:
+        return values, dists, index, weights
+    return values, dists
+
+
+def split_quads(points, quads, mode="center", values=None):
+    """四角形 (Q, 4) を三角形に分ける。節点の順は四角形を一周する順。
+
+    mode: "diag02"（対角線 0-2 で 2 枚。vtu.Mesh.triangles と同じ）、"diag13"（対角線 1-3）、
+    "short"（短いほうの対角線）、"center"（中心に点を足して 4 枚。中心の位置と値は 4 頂点の平均）。
+    戻り値は (節点, 三角形, 節点値, 元の四角形の番号)。center 以外では節点と節点値はそのまま。
+    """
+    points, quads = np.asarray(points, float), np.asarray(quads, np.int64)
+    a, b, c, d = quads.T
+    idx = np.arange(len(quads))
+    if mode == "center":
+        center = np.arange(len(points), len(points) + len(quads))
+        points = np.concatenate([points, points[quads].mean(axis=1)])
+        if values is not None:
+            values = np.asarray(values, float)
+            values = np.concatenate([values, values[quads].mean(axis=1)])
+        tri = np.concatenate([np.stack([a, b, center], 1), np.stack([b, c, center], 1),
+                              np.stack([c, d, center], 1), np.stack([d, a, center], 1)])
+        return points, tri, values, np.tile(idx, 4)
+    if mode == "short":
+        use13 = (np.linalg.norm(points[b] - points[d], axis=1) < np.linalg.norm(points[a] - points[c], axis=1))
+    elif mode in ("diag02", "diag13"):
+        use13 = np.full(len(quads), mode == "diag13")
+    else:
+        raise ValueError(f"unknown mode: {mode}")
+    t1 = np.where(use13[:, None], np.stack([a, b, d], 1), np.stack([a, b, c], 1))
+    t2 = np.where(use13[:, None], np.stack([b, c, d], 1), np.stack([a, c, d], 1))
+    return points, np.concatenate([t1, t2]), values, np.tile(idx, 2)
+
+
+def _bilinear_eval(P, s, t):
+    """四角形 P (..., 4, 3) の双一次の面 x(s, t) と、その偏微分 x_s, x_t。"""
+    e1, e2 = P[..., 1, :] - P[..., 0, :], P[..., 3, :] - P[..., 0, :]
+    e12 = P[..., 0, :] - P[..., 1, :] + P[..., 2, :] - P[..., 3, :]
+    s_, t_ = s[..., None], t[..., None]
+    return P[..., 0, :] + s_ * e1 + t_ * e2 + s_ * t_ * e12, e1 + t_ * e12, e2 + s_ * e12
+
+
+def bilinear_weights(s, t):
+    """双一次の形状関数 (..., 4)。節点 0..3 が (s, t) = (0,0), (1,0), (1,1), (0,1)。"""
+    return np.stack([(1 - s) * (1 - t), s * (1 - t), s * t, (1 - s) * t], axis=-1)
+
+
+def closest_point_bilinear(p, P, iters=8):
+    """点 p (..., 3) から双一次の四角形 P (..., 4, 3) の上で最も近い点の (s, t) と距離。
+
+    面の内側の停留点を Gauss-Newton で求め（初期値は 2 枚の三角形への最近接点。反復の途中では (s, t) を
+    [-0.5, 1.5] まで許す）、[0, 1]^2 に戻した点と、4 本の辺（直線）への最近接点のうち近いほうを取る。辺の上では厳密。
+    """
+    # 初期値: 三角形 (0,1,2) と (0,2,3) への最近接点
+    w1 = closest_point_barycentric(p, P[..., 0, :], P[..., 1, :], P[..., 2, :])
+    w2 = closest_point_barycentric(p, P[..., 0, :], P[..., 2, :], P[..., 3, :])
+    x1 = w1[..., :1] * P[..., 0, :] + w1[..., 1:2] * P[..., 1, :] + w1[..., 2:] * P[..., 2, :]
+    x2 = w2[..., :1] * P[..., 0, :] + w2[..., 1:2] * P[..., 2, :] + w2[..., 2:] * P[..., 3, :]
+    first = np.linalg.norm(x1 - p, axis=-1) <= np.linalg.norm(x2 - p, axis=-1)
+    s = np.where(first, w1[..., 1] + w1[..., 2], w2[..., 1])
+    t = np.where(first, w1[..., 2], w2[..., 1] + w2[..., 2])
+    for _ in range(iters):
+        x, xs, xt = _bilinear_eval(P, s, t)
+        r = x - p
+        a, b_, c = np.sum(xs * xs, -1), np.sum(xs * xt, -1), np.sum(xt * xt, -1)
+        gs, gt = np.sum(xs * r, -1), np.sum(xt * r, -1)
+        det = a * c - b_ * b_
+        with np.errstate(divide="ignore", invalid="ignore"):
+            ds = np.where(det > 0, (c * gs - b_ * gt) / det, 0.0)
+            dt = np.where(det > 0, (a * gt - b_ * gs) / det, 0.0)
+        s, t = np.clip(s - ds, -0.5, 1.5), np.clip(t - dt, -0.5, 1.5)  # 外に出た解は下で辺と比べる
+    s, t = np.clip(s, 0.0, 1.0), np.clip(t, 0.0, 1.0)
+    x, _, _ = _bilinear_eval(P, s, t)
+    dist = np.linalg.norm(x - p, axis=-1)
+    # 4 本の辺（双一次の面の辺は直線）
+    for i in range(4):
+        A, B = P[..., i, :], P[..., (i + 1) % 4, :]
+        u = B - A
+        with np.errstate(divide="ignore", invalid="ignore"):
+            lam = np.clip(np.sum((p - A) * u, -1) / np.sum(u * u, -1), 0.0, 1.0)
+        lam = np.nan_to_num(lam)
+        d = np.linalg.norm(A + lam[..., None] * u - p, axis=-1)
+        better = d < dist - 1e-15
+        # 辺 i の向き: 0: (0,0)->(1,0), 1: (1,0)->(1,1), 2: (1,1)->(0,1), 3: (0,1)->(0,0)
+        se = [lam, np.ones_like(lam), 1.0 - lam, np.zeros_like(lam)][i]
+        te = [np.zeros_like(lam), lam, np.ones_like(lam), 1.0 - lam][i]
+        s, t, dist = np.where(better, se, s), np.where(better, te, t), np.where(better, d, dist)
+    return s, t, dist
+
+
+def map_bilinear(src_points, src_quads, src_values, query, query_normals=None, k=24, chunk=20000,
+                 min_cos=0.0, return_index=False, iters=8, k_max=1536):
+    """四角形の面（双一次の面）への最近接点を求め、双一次の形状関数で 4 頂点の値を補間する。
+
+    引数と戻り値は map_barycentric と同じ（return_index のときの重みは (M, 4)）。
+    候補は中心が近い k 個の四角形（足りない点は k_max 個まで増やす）。法線は四角形の対角線の外積の向き。
+    """
+    src_points, src_quads = np.asarray(src_points, float), np.asarray(src_quads, np.int64)
+    fn = None
+    if query_normals is not None:
+        Pq = src_points[src_quads]
+        fn = np.cross(Pq[:, 2] - Pq[:, 0], Pq[:, 3] - Pq[:, 1])
+        fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-300)
+
+    def closest(q, P):
+        s, t, dist = closest_point_bilinear(np.broadcast_to(q[:, None, :], P.shape[:2] + (3,)), P, iters)
+        return dist, bilinear_weights(s, t)
+
+    values, dists, index, weights = _project(src_points, src_quads, src_values, np.asarray(query, float),
+                                             query_normals, fn, closest, k, chunk, min_cos, k_max)
     if return_index:
         return values, dists, index, weights
     return values, dists

@@ -40,6 +40,12 @@ class Mesh:
         tris = np.concatenate([tri, quad[:, [0, 1, 2]], quad[:, [0, 2, 3]]])
         return tris.astype(np.int64), np.concatenate([t, q, q])
 
+    def quads(self):
+        """四角形セル (Q, 4) と、元のセル番号 (Q,)。remap.split_quads や remap.map_bilinear に渡す。"""
+        start = np.concatenate([[0], self.offsets[:-1]])
+        q = np.flatnonzero(self.types == VTK_QUAD)
+        return self.connectivity[start[q][:, None] + np.arange(4)].astype(np.int64), q
+
 
 def _b64len(nbytes):
     return 4 * ((nbytes + 2) // 3)

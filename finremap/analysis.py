@@ -3,7 +3,10 @@
 手順:
   1. 舵角 delta の格子の表面節点を、舵軸まわりに -delta 回して翼固定座標に戻す。
   2. 基準格子（舵角 0）の各節点から、元格子の三角形面上の最近接点を求める（裏面の三角形は除く）。
+     元格子の四角形は analysis.quad_split の分け方で三角形にする。既定の center は中心に点を足して 4 枚に分ける
+     （中心の値は 4 頂点の平均）。節点の番号の付け方によらない。
   3. 最近接点の重心座標で、三角形の 3 頂点の Cp を平均する。
+  力の積分と図は、どの分け方でも四角形を対角線 0-2 で 2 枚に分けた面で行う（補間前後で同じ積分の仕方にそろえる）。
 
 検証:
   翼単体では「舵角 delta, 迎角 0」と「舵角 0, 迎角 delta」は同じ流れになる。
@@ -29,35 +32,58 @@ METHODS = ["A 回転を戻さず最近傍節点", "B 回転を戻して最近傍
 # Cf の扱いの比較。位置の対応はどれも D（回転を戻して投影＋重心座標＋法線チェック）
 CF_METHODS = ["E 成分を回さず補間", "F 成分を回して補間", "G F＋接平面へ射影"]
 HINGE_AXIS = [0, 1, 0]
+QUAD_SPLITS = ("center", "diag02", "diag13", "short")  # remap.split_quads の mode
 
 
-def load_surface(case_dir, delta_deg, geom, viscous=False):
+def load_surface(case_dir, delta_deg, geom, viscous=False, quad_split="center"):
     """表面の VTU を読み、座標・翼固定座標・外向きにそろえた三角形・Cp を返す。
 
     viscous なら、摩擦係数ベクトル cf（格子の座標系の成分）と cf_fin（翼固定座標の成分）も返す。
+    tri は四角形を対角線 0-2 で分けた三角形（力の積分と図に使う）。interp は補間の元にする面で、四角形を
+    quad_split の分け方で分けたもの（points は翼固定座標。center では四角形の中心の点が後ろに足される）。
     """
     mesh = read_vtu(case_dir / "surface_flow.vtu")
     for name in [CP_NAME] + ([CF_NAME] if viscous else []):
         if name not in mesh.point_data:
             raise ValueError(f"{case_dir.name}: surface_flow.vtu に {name} がない（ある配列: {list(mesh.point_data)}）")
+    if quad_split not in QUAD_SPLITS:
+        raise ValueError(f"quad_split は {', '.join(QUAD_SPLITS)} のどれか（{quad_split!r}）")
     tri, _ = mesh.triangles()
+    quads, _ = mesh.quads()
     origin = [geom["hinge_x"], 0.0, 0.0]
     fin_xyz = remap.rotate(mesh.points, origin, HINGE_AXIS, -delta_deg)
-    # 向きの基準にする内部点: 翼端面は面の内側、それ以外は同じ翼幅位置の翼弦線上の点
-    cen = fin_xyz[tri].mean(axis=1)
-    x_le, chord = planform(geom, cen[:, 1])
-    interior = np.stack([x_le + 0.4 * chord, cen[:, 1], np.zeros(len(cen))], axis=1)
-    tip = np.all(fin_xyz[tri][:, :, 1] > geom["span"] * (1 - 1e-6), axis=1)
-    interior[tip] = cen[tip] - [0.0, 1.0, 0.0]
-    tri = remap.orient_outward(fin_xyz, tri, interior)
-    out = dict(xyz=mesh.points, fin_xyz=fin_xyz, tri=tri, cp=mesh.point_data[CP_NAME].astype(float),
+    out = dict(xyz=mesh.points, fin_xyz=fin_xyz, tri=outward(geom, fin_xyz, tri), cp=mesh.point_data[CP_NAME].astype(float),
                run=json.loads((case_dir / "run.json").read_text()))
     if viscous:
         out["cf"] = mesh.point_data[CF_NAME].astype(float)
         if out["cf"].shape != (len(mesh.points), 3):
             raise ValueError(f"{case_dir.name}: {CF_NAME} が 3 成分のベクトルでない（形 {out['cf'].shape}）")
         out["cf_fin"] = remap.rotate_vectors(out["cf"], HINGE_AXIS, -delta_deg)
+    # 補間の元にする面。triangles() は三角形セル、四角形の 0-1-2、0-2-3 の順に並ぶので、先頭が三角形セル
+    vals = np.column_stack([out["cp"]] + ([out["cf_fin"], out["cf"]] if viscous else []))
+    pts, qtri, vals, _ = remap.split_quads(fin_xyz, quads, quad_split, vals)
+    itri = np.concatenate([tri[:len(tri) - 2 * len(quads)], qtri])
+    out["interp"] = dict(points=pts, tri=outward(geom, pts, itri), cp=vals[:, 0], quad_split=quad_split, quads=len(quads))
+    if viscous:
+        out["interp"].update(cf_fin=vals[:, 1:4], cf=vals[:, 4:7])
     return out
+
+
+def outward(geom, fin_xyz, tri):
+    """翼固定座標の三角形を、翼の外へ向く順にそろえる。"""
+    # 向きの基準にする内部点: 翼端面は面の内側、それ以外は同じ翼幅位置の翼弦線上の点
+    cen = fin_xyz[tri].mean(axis=1)
+    x_le, chord = planform(geom, cen[:, 1])
+    interior = np.stack([x_le + 0.4 * chord, cen[:, 1], np.zeros(len(cen))], axis=1)
+    tip = np.all(fin_xyz[tri][:, :, 1] > geom["span"] * (1 - 1e-6), axis=1)
+    interior[tip] = cen[tip] - [0.0, 1.0, 0.0]
+    return remap.orient_outward(fin_xyz, tri, interior)
+
+
+def strip_width(plan):
+    """翼幅中央の帯の幅。基準格子の翼面の格子幅（構造格子では翼幅方向の間隔）。"""
+    m = plan["meshes"]["ref"]
+    return m["h_fin"] if "h_fin" in m else plan["geometry"]["span"] / (m["n_span"] - 1)
 
 
 def chord_coords(geom, xyz):
@@ -88,7 +114,8 @@ def analyze_friction(geom, pair, src, ref, qn, edge, label):
         su2 = (f"{b['pressure']:9.5f}", f"{b['friction']:9.5f}") if b else ("    なし", "    なし")
         print(f"  {name}: 圧力分 {su2[0]} / {vp:9.5f},  摩擦分 {su2[1]} / {vv:9.5f}")
 
-    both, _ = remap.map_barycentric(src["fin_xyz"], src["tri"], np.hstack([src["cf_fin"], src["cf"]]), q, qn)
+    it = src["interp"]
+    both, _ = remap.map_barycentric(it["points"], it["tri"], np.hstack([it["cf_fin"], it["cf"]]), q, qn)
     maps = {CF_METHODS[0]: both[:, 3:], CF_METHODS[1]: both[:, :3]}
     maps[CF_METHODS[2]] = remap.tangent_project(maps[CF_METHODS[1]], qn)
 
@@ -133,8 +160,9 @@ def analyze_pair(run, plan, pair, plt):
     area, origin = ref_area(geom), [geom["hinge_x"], 0.0, 0.0]
     delta = pair["delta_deg"]
     viscous = plan["flow"].get("reynolds") is not None
-    src = load_surface(run / "cases" / pair["source"], delta, geom, viscous)
-    ref = load_surface(run / "cases" / pair["reference"], 0.0, geom, viscous)
+    split = quad_split(plan)
+    src = load_surface(run / "cases" / pair["source"], delta, geom, viscous, split)
+    ref = load_surface(run / "cases" / pair["reference"], 0.0, geom, viscous, split)
     q, qn = ref["xyz"], remap.node_normals(ref["xyz"], ref["tri"])
     xi, eta = chord_coords(geom, q)
     zone = geom["edge_zone"]
@@ -150,6 +178,9 @@ def analyze_pair(run, plan, pair, plt):
     print(f"\n=== {label} ===")
     print(f"元格子 節点 {len(src['xyz'])}, 三角形 {len(src['tri'])} / 基準格子 節点 {len(q)}, 三角形 {len(ref['tri'])}"
           f"（縁から {zone * 100:.0f}% 翼弦以内の節点 {int(edge.sum())}）")
+    it = src["interp"]
+    if it["quads"]:
+        print(f"元格子の四角形 {it['quads']} 個を {split} で分けて補間する（補間の面の三角形 {len(it['tri'])}）")
     print(f"状態: {pair['source']} {src['run']['outcome']} (log10 rms[Rho] {h['rms_rho']:.2f}), "
           f"{pair['reference']} {ref['run']['outcome']} ({ref['run']['final']['rms_rho']:.2f})")
     print(f"元格子の積分の照合  CFz: SU2 {h['CFz']:.5f} / VTU の積分 {f[2]:.5f},  "
@@ -157,8 +188,8 @@ def analyze_pair(run, plan, pair, plt):
 
     maps = {METHODS[0]: remap.map_nearest(src["xyz"], src["cp"], q),
             METHODS[1]: remap.map_nearest(src["fin_xyz"], src["cp"], q)}
-    maps[METHODS[2]], _ = remap.map_barycentric(src["fin_xyz"], src["tri"], src["cp"], q)
-    maps[METHODS[3]], dist = remap.map_barycentric(src["fin_xyz"], src["tri"], src["cp"], q, qn)
+    maps[METHODS[2]], _ = remap.map_barycentric(it["points"], it["tri"], it["cp"], q)
+    maps[METHODS[3]], dist = remap.map_barycentric(it["points"], it["tri"], it["cp"], q, qn)
     found = np.isfinite(dist)
     print(f"投影距離: 中央値 {np.median(dist[found]):.1e}, 最大 {dist[found].max():.1e}, "
           f"対応する面が見つからない節点 {int((~found).sum())}")
@@ -171,7 +202,8 @@ def analyze_pair(run, plan, pair, plt):
     cn_r, ca_r, cm_r = coeffs(q, ref["tri"], ref["cp"])
     rms = lambda v: float(np.sqrt(np.nanmean(v**2)))  # 対応する面が見つからない節点（NaN）は除く
     rows = [dict(pair=label, delta_deg=delta, method="元格子の解（補間前）", CN=cn_s, CA=ca_s, CMy=cm_s,
-                 source_nodes=len(src["xyz"]), reference_nodes=len(q), proj_dist_median=float(np.median(dist[found])),
+                 source_nodes=len(src["xyz"]), reference_nodes=len(q), source_quads=it["quads"],
+                 quad_split=split if it["quads"] else None, proj_dist_median=float(np.median(dist[found])),
                  proj_dist_max=float(dist[found].max()), unmatched_nodes=int((~found).sum()))]
     print(f"{'':<24}{'CN':>9}{'CA':>9}{'CMy':>10}{'Cp差RMS':>9}{'縁RMS':>9}{'縁最大':>9}{'他RMS':>9}{'他最大':>9}")
     print(f"{'元格子の解（補間前）':<24}{cn_s:9.5f}{ca_s:9.5f}{cm_s:10.5f}")
@@ -221,7 +253,7 @@ def figure(plt, path, geom, plan, pair, src, ref, maps, xi, eta):
     upper = np.unique(tr_r.triangles)
     upper = upper[(xi[upper] > geom["edge_zone"]) & (xi[upper] < 1.0 - geom["edge_zone"])]  # 縁の細かい格子を除く
     lim = dict(zip(("vmin", "vmax"), np.percentile(ref["cp"][upper], [1, 99])))
-    strip = np.abs(eta - 0.5) < 0.5 * plan["meshes"]["ref"]["h_fin"] / geom["span"]
+    strip = np.abs(eta - 0.5) < 0.5 * strip_width(plan) / geom["span"]
     zoom = geom["edge_zone"] * 4.0 / 3.0
     fig, axes = plt.subplots(2, 4, figsize=(22, 9.5))
 
@@ -281,7 +313,7 @@ def figure_friction(plt, path, geom, plan, pair, src, ref, maps, xi, eta):
     lim = dict(zip(("vmin", "vmax"), np.percentile(ref["cf"][nodes, 0], [1, 99])))
     dlim = float(np.percentile(np.linalg.norm(ref["cf"][nodes], axis=1), 50)) * 0.2
     diff = np.linalg.norm(mapped - ref["cf"], axis=1)
-    strip = np.abs(eta - 0.5) < 0.5 * plan["meshes"]["ref"]["h_fin"] / geom["span"]
+    strip = np.abs(eta - 0.5) < 0.5 * strip_width(plan) / geom["span"]
     zoom = geom["edge_zone"] * 4.0 / 3.0
     mag = lambda v: np.linalg.norm(v, axis=1)
     fig, axes = plt.subplots(2, 4, figsize=(22, 9.5))
@@ -327,6 +359,11 @@ def figure_friction(plt, path, geom, plan, pair, src, ref, maps, xi, eta):
     plt.close(fig)
 
 
+def quad_split(plan):
+    """補間で四角形を分ける方法。plan の analysis.quad_split（なければ center）。"""
+    return (plan.get("analysis") or {}).get("quad_split", "center")
+
+
 def analyze(run, figures=True):
     run = Path(run).resolve()
     plan = json.loads((run / "plan.json").read_text())
@@ -341,7 +378,7 @@ def analyze(run, figures=True):
         for cid in (pair["source"], pair["reference"]):
             p = run / "cases" / cid / "run.json"
             outcomes.append(json.loads(p.read_text()).get("outcome") if p.exists() else "未実行")
-        if not all(o in ("converged", "unconverged") for o in outcomes):
+        if not all(o in ("converged", "unconverged", "plateau") for o in outcomes):
             skipped.append(dict(pair=f"{pair['source']} -> {pair['reference']}", outcomes=outcomes))
             print(f"\n{pair['source']} -> {pair['reference']}: 使える解がないので飛ばす（{outcomes}）")
             continue
