@@ -39,14 +39,24 @@ def node_normals(points, tri):
     return nn / np.maximum(np.linalg.norm(nn, axis=1, keepdims=True), 1e-300)
 
 
+def _dot(x, y):
+    """最後の軸（3 成分）の内積。np.sum(x * y, -1) と同じ順に足すが、一時配列が少なく速い。"""
+    return (x[..., 0] * y[..., 0] + x[..., 1] * y[..., 1]) + x[..., 2] * y[..., 2]
+
+
+def _norm(x):
+    """最後の軸（3 成分）の長さ。np.linalg.norm(x, axis=-1) と同じ値。"""
+    return np.sqrt(_dot(x, x))
+
+
 def closest_point_barycentric(p, a, b, c):
     """点 p から三角形 abc 上の最近接点の重心座標 (wa, wb, wc)。Ericson の領域分けによる。"""
     ab, ac, ap = b - a, c - a, p - a
-    d1, d2 = np.sum(ab * ap, -1), np.sum(ac * ap, -1)
+    d1, d2 = _dot(ab, ap), _dot(ac, ap)
     bp = p - b
-    d3, d4 = np.sum(ab * bp, -1), np.sum(ac * bp, -1)
+    d3, d4 = _dot(ab, bp), _dot(ac, bp)
     cp_ = p - c
-    d5, d6 = np.sum(ab * cp_, -1), np.sum(ac * cp_, -1)
+    d5, d6 = _dot(ab, cp_), _dot(ac, cp_)
     vc = d1 * d4 - d3 * d2
     vb = d5 * d2 - d1 * d6
     va = d3 * d6 - d5 * d4
@@ -56,19 +66,15 @@ def closest_point_barycentric(p, a, b, c):
         t_ab = d1 / (d1 - d3)
         t_ac = d2 / (d2 - d6)
         t_bc = (d4 - d3) / ((d4 - d3) + (d5 - d6))
-    wb, wc = v.copy(), w.copy()
-    m = (vc <= 0) & (d1 >= 0) & (d3 <= 0)  # 辺 AB
-    wb[m], wc[m] = t_ab[m], 0.0
-    m = (vb <= 0) & (d2 >= 0) & (d6 <= 0)  # 辺 AC
-    wb[m], wc[m] = 0.0, t_ac[m]
-    m = (va <= 0) & (d4 - d3 >= 0) & (d5 - d6 >= 0)  # 辺 BC
-    wb[m], wc[m] = 1.0 - t_bc[m], t_bc[m]
-    m = (d1 <= 0) & (d2 <= 0)  # 頂点 A
-    wb[m], wc[m] = 0.0, 0.0
-    m = (d3 >= 0) & (d4 <= d3)  # 頂点 B
-    wb[m], wc[m] = 1.0, 0.0
-    m = (d6 >= 0) & (d5 <= d6)  # 頂点 C
-    wb[m], wc[m] = 0.0, 1.0
+    # 後の領域ほど優先する（同じ点が複数の条件を満たすときは、最後に当てはまったもの）
+    wb, wc = v, w
+    for m, xb, xc in [((vc <= 0) & (d1 >= 0) & (d3 <= 0), t_ab, 0.0),  # 辺 AB
+                      ((vb <= 0) & (d2 >= 0) & (d6 <= 0), 0.0, t_ac),  # 辺 AC
+                      ((va <= 0) & (d4 - d3 >= 0) & (d5 - d6 >= 0), 1.0 - t_bc, t_bc),  # 辺 BC
+                      ((d1 <= 0) & (d2 <= 0), 0.0, 0.0),  # 頂点 A
+                      ((d3 >= 0) & (d4 <= d3), 1.0, 0.0),  # 頂点 B
+                      ((d6 >= 0) & (d5 <= d6), 0.0, 1.0)]:  # 頂点 C
+        wb, wc = np.where(m, xb, wb), np.where(m, xc, wc)
     return np.stack([1.0 - wb - wc, wb, wc], axis=-1)
 
 
@@ -104,7 +110,9 @@ def _project(points, cells, values, query, query_normals, cell_normals, closest,
             rows = rows_all[s:s + step]
             dk, cand = tree.query(query[rows], k=kk)
             dk, cand = dk.reshape(len(rows), kk), ids[cand.reshape(len(rows), kk)]
-            dist, w = closest(query[rows], P[cand])
+            # 候補の座標を、成分ごとに候補の向きに連続して並べる（値も順も同じ。成分を取り出す計算が速くなる）
+            Pc = P[cand]
+            dist, w = closest(query[rows], np.asfortranarray(Pc.reshape(-1, nv, 3)).reshape(Pc.shape))
             if cell_normals is not None:
                 back = np.einsum("nkd,nd->nk", cell_normals[cand], query_normals[rows]) < min_cos
                 dist = np.where(back, np.inf, dist)
@@ -132,8 +140,11 @@ def _project(points, cells, values, query, query_normals, cell_normals, closest,
             if not len(todo):
                 continue
             tree = cKDTree(centers[ids])
+            # 半径 best_d + R の中に、このクラスの中心が 1 つでもある点だけ残す（最も近い中心までの距離で判定）。
+            # 探す範囲を reach の最大で打ち切る（範囲の外は距離が inf になり、残らない）
             reach = np.where(np.isfinite(best_d[todo]), best_d[todo] + R, np.inf)
-            todo = todo[tree.query_ball_point(query[todo], reach, return_length=True) > 0]
+            near = tree.query(query[todo], k=1, distance_upper_bound=np.nextafter(reach.max(), np.inf))[0]
+            todo = todo[near <= reach]
             kk, cap = min(k, len(ids)), min(max(k_max, k), len(ids))
             while len(todo):
                 _, unsure = search(tree, ids, todo, kk, R)
@@ -148,7 +159,7 @@ def _project(points, cells, values, query, query_normals, cell_normals, closest,
 
 def _closest_triangles(q, P):
     w = closest_point_barycentric(q[:, None, :], P[..., 0, :], P[..., 1, :], P[..., 2, :])
-    return np.linalg.norm(np.einsum("nkj,nkjd->nkd", w, P) - q[:, None, :], axis=-1), w
+    return _norm(np.einsum("nkj,nkjd->nkd", w, P) - q[:, None, :]), w
 
 
 def map_barycentric(src_points, src_tri, src_values, query, query_normals=None, k=24, chunk=20000,
@@ -200,12 +211,18 @@ def split_quads(points, quads, mode="center", values=None):
     return points, np.concatenate([t1, t2]), values, np.tile(idx, 2)
 
 
-def _bilinear_eval(P, s, t):
-    """四角形 P (..., 4, 3) の双一次の面 x(s, t) と、その偏微分 x_s, x_t。"""
+def _bilinear_edges(P):
+    """四角形 P (..., 4, 3) の双一次の面 x(s, t) = P0 + s e1 + t e2 + s t e12 の係数 (P0, e1, e2, e12)。"""
     e1, e2 = P[..., 1, :] - P[..., 0, :], P[..., 3, :] - P[..., 0, :]
     e12 = P[..., 0, :] - P[..., 1, :] + P[..., 2, :] - P[..., 3, :]
+    return P[..., 0, :], e1, e2, e12
+
+
+def _bilinear_eval(E, s, t):
+    """係数 E = _bilinear_edges(P) の双一次の面 x(s, t) と、その偏微分 x_s, x_t。"""
+    p0, e1, e2, e12 = E
     s_, t_ = s[..., None], t[..., None]
-    return P[..., 0, :] + s_ * e1 + t_ * e2 + s_ * t_ * e12, e1 + t_ * e12, e2 + s_ * e12
+    return p0 + s_ * e1 + t_ * e2 + s_ * t_ * e12, e1 + t_ * e12, e2 + s_ * e12
 
 
 def bilinear_weights(s, t):
@@ -224,30 +241,31 @@ def closest_point_bilinear(p, P, iters=8):
     w2 = closest_point_barycentric(p, P[..., 0, :], P[..., 2, :], P[..., 3, :])
     x1 = w1[..., :1] * P[..., 0, :] + w1[..., 1:2] * P[..., 1, :] + w1[..., 2:] * P[..., 2, :]
     x2 = w2[..., :1] * P[..., 0, :] + w2[..., 1:2] * P[..., 2, :] + w2[..., 2:] * P[..., 3, :]
-    first = np.linalg.norm(x1 - p, axis=-1) <= np.linalg.norm(x2 - p, axis=-1)
+    first = _norm(x1 - p) <= _norm(x2 - p)
     s = np.where(first, w1[..., 1] + w1[..., 2], w2[..., 1])
     t = np.where(first, w1[..., 2], w2[..., 1] + w2[..., 2])
+    E = _bilinear_edges(P)  # 反復の間は変わらない
     for _ in range(iters):
-        x, xs, xt = _bilinear_eval(P, s, t)
+        x, xs, xt = _bilinear_eval(E, s, t)
         r = x - p
-        a, b_, c = np.sum(xs * xs, -1), np.sum(xs * xt, -1), np.sum(xt * xt, -1)
-        gs, gt = np.sum(xs * r, -1), np.sum(xt * r, -1)
+        a, b_, c = _dot(xs, xs), _dot(xs, xt), _dot(xt, xt)
+        gs, gt = _dot(xs, r), _dot(xt, r)
         det = a * c - b_ * b_
         with np.errstate(divide="ignore", invalid="ignore"):
             ds = np.where(det > 0, (c * gs - b_ * gt) / det, 0.0)
             dt = np.where(det > 0, (a * gt - b_ * gs) / det, 0.0)
         s, t = np.clip(s - ds, -0.5, 1.5), np.clip(t - dt, -0.5, 1.5)  # 外に出た解は下で辺と比べる
     s, t = np.clip(s, 0.0, 1.0), np.clip(t, 0.0, 1.0)
-    x, _, _ = _bilinear_eval(P, s, t)
-    dist = np.linalg.norm(x - p, axis=-1)
+    x, _, _ = _bilinear_eval(E, s, t)
+    dist = _norm(x - p)
     # 4 本の辺（双一次の面の辺は直線）
     for i in range(4):
         A, B = P[..., i, :], P[..., (i + 1) % 4, :]
         u = B - A
         with np.errstate(divide="ignore", invalid="ignore"):
-            lam = np.clip(np.sum((p - A) * u, -1) / np.sum(u * u, -1), 0.0, 1.0)
+            lam = np.clip(_dot(p - A, u) / _dot(u, u), 0.0, 1.0)
         lam = np.nan_to_num(lam)
-        d = np.linalg.norm(A + lam[..., None] * u - p, axis=-1)
+        d = _norm(A + lam[..., None] * u - p)
         better = d < dist - 1e-15
         # 辺 i の向き: 0: (0,0)->(1,0), 1: (1,0)->(1,1), 2: (1,1)->(0,1), 3: (0,1)->(0,0)
         se = [lam, np.ones_like(lam), 1.0 - lam, np.zeros_like(lam)][i]
@@ -302,11 +320,13 @@ def _ear_clip(P, scale2):
         return (a[..., 0] - o[..., 0]) * (b[..., 1] - o[..., 1]) - (a[..., 1] - o[..., 1]) * (b[..., 0] - o[..., 0])
 
     def min_angle(A, B, C):
-        def ang(p, q, r):
-            u, v = q - p, r - p
-            c = np.sum(u * v, -1) / np.maximum(np.linalg.norm(u, axis=-1) * np.linalg.norm(v, axis=-1), 1e-300)
+        ab, bc, ca = B - A, C - B, A - C  # 3 つの角で辺の長さを使い回す（C - A = -ca などは厳密に成り立つ）
+        lab, lbc, lca = (np.linalg.norm(e, axis=-1) for e in (ab, bc, ca))
+
+        def ang(u, v, lu, lv):
+            c = np.sum(u * v, -1) / np.maximum(lu * lv, 1e-300)
             return np.arccos(np.clip(c, -1.0, 1.0))
-        return np.minimum(np.minimum(ang(A, B, C), ang(B, C, A)), ang(C, A, B))
+        return np.minimum(np.minimum(ang(ab, -ca, lab, lca), ang(bc, -ab, lbc, lab)), ang(ca, -bc, lca, lbc))
 
     for s in range(k - 2):
         n = idx.shape[1]
@@ -315,9 +335,8 @@ def _ear_clip(P, scale2):
         valid = cross(A, X, C) > eps
         if n > 3:  # 耳の中に他の頂点が入らないこと
             Q = X[:, None, :, :]
-            inside = ((cross(A[:, :, None], X[:, :, None], Q) > eps[..., None])
-                      & (cross(X[:, :, None], C[:, :, None], Q) > eps[..., None])
-                      & (cross(C[:, :, None], A[:, :, None], Q) > eps[..., None]))
+            left = cross(A[:, :, None], X[:, :, None], Q) > eps[..., None]  # 辺 (A, X) の左。耳 i の辺 (X, C) は耳 i+1 の辺 (A, X)
+            inside = left & np.roll(left, -1, axis=1) & (cross(C[:, :, None], A[:, :, None], Q) > eps[..., None])
             valid &= ~inside.any(-1)
             score = np.where(valid, min_angle(A, X, C), -1.0)
             best = np.argmax(score, axis=1)
