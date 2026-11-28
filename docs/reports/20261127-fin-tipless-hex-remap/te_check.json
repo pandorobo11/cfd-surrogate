@@ -1,0 +1,244 @@
+[
+ {
+  "run": "fin-tipless-m2-20261127",
+  "element": "structured",
+  "trailing_edge": "round",
+  "cases": [
+   {
+    "case": "ref-a05",
+    "outcome": "failed",
+    "iter": 1999,
+    "p_min_te": 3.71148496592806e-13,
+    "mach_max_te": 18.528475362982753,
+    "p_min": 3.71148496592806e-13,
+    "rms_rho_min": -5.981272156,
+    "rms_rho_min_iter": 403,
+    "rms_rho_last": -5.220537638,
+    "rms_rho_last200": [
+     -5.264392614,
+     -3.809193746
+    ],
+    "nonphysical_max": 402,
+    "nonphysical_max_last200": 9
+   },
+   {
+    "case": "d05-a00",
+    "outcome": "failed",
+    "iter": 1999,
+    "p_min_te": 8.726533904696449e-15,
+    "mach_max_te": 189.15840676135392,
+    "p_min": 8.726533904696449e-15,
+    "rms_rho_min": -5.953235857,
+    "rms_rho_min_iter": 402,
+    "rms_rho_last": 1.511929365,
+    "rms_rho_last200": [
+     -2.870445604,
+     3.348514083
+    ],
+    "nonphysical_max": 4159,
+    "nonphysical_max_last200": 4159
+   },
+   {
+    "case": "rot05-a00",
+    "outcome": "plateau",
+    "iter": 1999,
+    "p_min_te": 0.0020859953520832595,
+    "mach_max_te": 7.809594314622698,
+    "p_min": 0.0020859953520832595,
+    "rms_rho_min": -6.139588056,
+    "rms_rho_min_iter": 671,
+    "rms_rho_last": -5.897912649,
+    "rms_rho_last200": [
+     -5.897912649,
+     -5.137681802
+    ],
+    "nonphysical_max": 402,
+    "nonphysical_max_last200": 7
+   },
+   {
+    "case": "ref-a10",
+    "outcome": "failed",
+    "iter": 1999,
+    "p_min_te": 0.0003664460073718258,
+    "mach_max_te": 11.125170581647321,
+    "p_min": 0.0003664460073718258,
+    "rms_rho_min": -5.938859359,
+    "rms_rho_min_iter": 404,
+    "rms_rho_last": -5.074974547,
+    "rms_rho_last200": [
+     -5.547137353,
+     -3.899310476
+    ],
+    "nonphysical_max": 476,
+    "nonphysical_max_last200": 11
+   },
+   {
+    "case": "d10-a00",
+    "outcome": "failed",
+    "iter": 1999,
+    "p_min_te": 1.237642042793611e-12,
+    "mach_max_te": 31.26341284274014,
+    "p_min": 8.428467014215741e-13,
+    "rms_rho_min": -5.859204412,
+    "rms_rho_min_iter": 407,
+    "rms_rho_last": -5.126403592,
+    "rms_rho_last200": [
+     -5.401544575,
+     -3.479595246
+    ],
+    "nonphysical_max": 526,
+    "nonphysical_max_last200": 24
+   },
+   {
+    "case": "rot10-a00",
+    "outcome": "failed",
+    "iter": 1999,
+    "p_min_te": 0.0016616006088953379,
+    "mach_max_te": 6.227832349023127,
+    "p_min": 0.0001963276809182023,
+    "rms_rho_min": -6.077822624,
+    "rms_rho_min_iter": 614,
+    "rms_rho_last": -5.414799648,
+    "rms_rho_last200": [
+     -5.59228174,
+     -3.854771733
+    ],
+    "nonphysical_max": 476,
+    "nonphysical_max_last200": 6
+   }
+  ]
+ },
+ {
+  "run": "fin-tipless-sharp-m2-20261127",
+  "element": "structured",
+  "trailing_edge": "sharp",
+  "cases": [
+   {
+    "case": "ref-a10",
+    "outcome": "failed",
+    "iter": 1999,
+    "p_min_te": 1.201303082077827e-08,
+    "mach_max_te": 1940.3734774508807,
+    "p_min": 4.75546106267012e-09,
+    "rms_rho_min": -3.618324485,
+    "rms_rho_min_iter": 204,
+    "rms_rho_last": 8.559573877,
+    "rms_rho_last200": [
+     0.9567398768,
+     8.559700989
+    ],
+    "nonphysical_max": 15256,
+    "nonphysical_max_last200": 15256
+   }
+  ]
+ },
+ {
+  "run": "fin-tipless-slau2-m2-20261128",
+  "element": "structured",
+  "trailing_edge": "round",
+  "cases": [
+   {
+    "case": "ref-a05",
+    "outcome": "plateau",
+    "iter": 999,
+    "p_min_te": 0.01292058444605746,
+    "mach_max_te": 5.637594704675505,
+    "p_min": 0.01292058444605746,
+    "rms_rho_min": -6.420757668,
+    "rms_rho_min_iter": 536,
+    "rms_rho_last": -5.473677716,
+    "rms_rho_last200": [
+     -5.60052061,
+     -5.468550974
+    ],
+    "nonphysical_max": 0,
+    "nonphysical_max_last200": 0
+   },
+   {
+    "case": "d05-a00",
+    "outcome": "failed",
+    "iter": 999,
+    "p_min_te": 0.014418178973563353,
+    "mach_max_te": 5.4038277506673325,
+    "p_min": 0.014418178973563353,
+    "rms_rho_min": -6.19807132,
+    "rms_rho_min_iter": 352,
+    "rms_rho_last": -5.948472458,
+    "rms_rho_last200": [
+     -6.010359135,
+     -5.89795957
+    ],
+    "nonphysical_max": 0,
+    "nonphysical_max_last200": 0
+   },
+   {
+    "case": "rot05-a00",
+    "outcome": "failed",
+    "iter": 999,
+    "p_min_te": 0.01242558741527339,
+    "mach_max_te": 5.582429688841182,
+    "p_min": 0.01242558741527339,
+    "rms_rho_min": -6.28356312,
+    "rms_rho_min_iter": 694,
+    "rms_rho_last": -6.081751791,
+    "rms_rho_last200": [
+     -6.108507152,
+     -5.986209052
+    ],
+    "nonphysical_max": 0,
+    "nonphysical_max_last200": 0
+   },
+   {
+    "case": "ref-a10",
+    "outcome": "plateau",
+    "iter": 999,
+    "p_min_te": 0.012876779007905874,
+    "mach_max_te": 5.565927460496688,
+    "p_min": 0.012876779007905874,
+    "rms_rho_min": -5.663855008,
+    "rms_rho_min_iter": 322,
+    "rms_rho_last": -5.578063179,
+    "rms_rho_last200": [
+     -5.606747087,
+     -5.510896188
+    ],
+    "nonphysical_max": 0,
+    "nonphysical_max_last200": 0
+   },
+   {
+    "case": "d10-a00",
+    "outcome": "plateau",
+    "iter": 999,
+    "p_min_te": 0.015475391835628832,
+    "mach_max_te": 5.483410835585085,
+    "p_min": 0.015475391835628832,
+    "rms_rho_min": -5.910112538,
+    "rms_rho_min_iter": 404,
+    "rms_rho_last": -5.602433201,
+    "rms_rho_last200": [
+     -5.605463646,
+     -5.570746627
+    ],
+    "nonphysical_max": 0,
+    "nonphysical_max_last200": 0
+   },
+   {
+    "case": "rot10-a00",
+    "outcome": "failed",
+    "iter": 999,
+    "p_min_te": 0.015175262496989831,
+    "mach_max_te": 5.508855919864693,
+    "p_min": 0.015175262496989831,
+    "rms_rho_min": -6.06399231,
+    "rms_rho_min_iter": 864,
+    "rms_rho_last": -6.0109597,
+    "rms_rho_last200": [
+     -6.06399231,
+     -5.944371352
+    ],
+    "nonphysical_max": 0,
+    "nonphysical_max_last200": 0
+   }
+  ]
+ }
+]

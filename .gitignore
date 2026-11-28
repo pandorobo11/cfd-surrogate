@@ -41,6 +41,8 @@ lightning_logs/
 *.pkl
 *.csv
 !/docs/reports/20261029-volume-vs-surface/*.csv
+!/docs/reports/20261127-fin-hex-remap/*.csv
+!/docs/reports/20261127-fin-tipless-hex-remap/*.csv
 *.zip
 *.tar
 *.gz

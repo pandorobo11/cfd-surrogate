@@ -1,0 +1,518 @@
+[
+ {
+  "run": "fin-tipless-screen-round-roe-20261127",
+  "trailing_edge": "round",
+  "flux": "ROE",
+  "limiter_iter": 99999,
+  "outcome": "plateau",
+  "exit_code": 0,
+  "wall_s": 531.6,
+  "final": {
+   "iter": 799,
+   "rms_rho": -5.59200356,
+   "nonphysical": 0.0,
+   "CL": 0.3928925587,
+   "CD": 0.1047463194,
+   "CFx": 0.03492991065,
+   "CFy": -0.0110863394,
+   "CFz": 0.4051126454,
+   "CMx": 0.1548006221,
+   "CMy": -0.02559281815,
+   "CMz": -0.008608904503
+  },
+  "plateau_check": {
+   "criteria": {
+    "window": 200,
+    "max_rel_drift": 0.0002,
+    "max_nonphysical": 10,
+    "max_rms_rho": -5.5
+   },
+   "window_iters": 200,
+   "rel_drift": {
+    "CL": 2.2502335063903234e-05,
+    "CD": 3.593634622741685e-05,
+    "CMy": 0.00014544900753716883
+   },
+   "nonphysical": 0.0,
+   "rms_rho": -5.59200356,
+   "passed": true
+  },
+  "history": {
+   "iter": 799,
+   "rms_rho_last": -5.592,
+   "rms_rho_min": -5.747,
+   "rms_rho_min_iter": 540,
+   "rms_rho_at": {
+    "100": -4.001,
+    "200": -5.069,
+    "400": -5.565,
+    "600": -5.53
+   },
+   "rms_rho_last200": [
+    -5.729,
+    -5.419
+   ],
+   "cfl_avg_last200_median": 5.0,
+   "cfl_avg_iters_at_floor": 290,
+   "nonphysical_max": 476,
+   "nonphysical_first_iter": 0,
+   "nonphysical_last": 0
+  }
+ },
+ {
+  "run": "fin-tipless-screen-round-slau2-20261127",
+  "trailing_edge": "round",
+  "flux": "SLAU2",
+  "limiter_iter": 99999,
+  "outcome": "plateau",
+  "exit_code": 0,
+  "wall_s": 676.3,
+  "final": {
+   "iter": 799,
+   "rms_rho": -5.546082925,
+   "nonphysical": 0.0,
+   "CL": 0.3941104071,
+   "CD": 0.1049172832,
+   "CFx": 0.03488679995,
+   "CFy": -0.01114889769,
+   "CFz": 0.4063416795,
+   "CMx": 0.1553151448,
+   "CMy": -0.025780724,
+   "CMz": -0.008588069263
+  },
+  "plateau_check": {
+   "criteria": {
+    "window": 200,
+    "max_rel_drift": 0.0002,
+    "max_nonphysical": 10,
+    "max_rms_rho": -5.5
+   },
+   "window_iters": 200,
+   "rel_drift": {
+    "CL": 1.9497074580063265e-05,
+    "CD": 1.5522704651940972e-05,
+    "CMy": 6.527628937024825e-05
+   },
+   "nonphysical": 0.0,
+   "rms_rho": -5.546082925,
+   "passed": true
+  },
+  "history": {
+   "iter": 799,
+   "rms_rho_last": -5.546,
+   "rms_rho_min": -5.664,
+   "rms_rho_min_iter": 322,
+   "rms_rho_at": {
+    "100": -3.704,
+    "200": -4.556,
+    "400": -5.492,
+    "600": -5.535
+   },
+   "rms_rho_last200": [
+    -5.619,
+    -5.503
+   ],
+   "cfl_avg_last200_median": 5.0,
+   "cfl_avg_iters_at_floor": 292,
+   "nonphysical_max": 0,
+   "nonphysical_first_iter": null,
+   "nonphysical_last": 0
+  }
+ },
+ {
+  "run": "fin-tipless-screen-sharp-roe-20261127",
+  "trailing_edge": "sharp",
+  "flux": "ROE",
+  "limiter_iter": 99999,
+  "outcome": "failed",
+  "exit_code": 0,
+  "wall_s": 481.2,
+  "final": {
+   "iter": 799,
+   "rms_rho": -3.509933209,
+   "nonphysical": 0.0,
+   "CL": 0.3885057601,
+   "CD": 0.09669205718,
+   "CFx": 0.0277597703,
+   "CFy": -0.01138939673,
+   "CFz": 0.3993938842,
+   "CMx": 0.1525636632,
+   "CMy": -0.02450839576,
+   "CMz": -0.006707818421
+  },
+  "plateau_check": {
+   "criteria": {
+    "window": 200,
+    "max_rel_drift": 0.0002,
+    "max_nonphysical": 10,
+    "max_rms_rho": -5.5
+   },
+   "window_iters": 200,
+   "rel_drift": {
+    "CL": 0.000707361713065023,
+    "CD": 0.00035410323245335743,
+    "CMy": 0.003596753980277597
+   },
+   "nonphysical": 0.0,
+   "rms_rho": -3.509933209,
+   "passed": false
+  },
+  "history": {
+   "iter": 799,
+   "rms_rho_last": -3.51,
+   "rms_rho_min": -3.618,
+   "rms_rho_min_iter": 204,
+   "rms_rho_at": {
+    "100": -3.044,
+    "200": -3.373,
+    "400": -3.578,
+    "600": -3.552
+   },
+   "rms_rho_last200": [
+    -3.562,
+    -3.48
+   ],
+   "cfl_avg_last200_median": 5.0,
+   "cfl_avg_iters_at_floor": 691,
+   "nonphysical_max": 15,
+   "nonphysical_first_iter": 63,
+   "nonphysical_last": 0
+  },
+  "residual_location": [
+   {
+    "file": "flow_000400.vtu",
+    "field": "Residual_Density",
+    "match_dist_max": 1.6853493377469696e-07,
+    "regions": {
+     "le/wall0-2": {
+      "nodes": 10725,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "le/wall3-20": {
+      "nodes": 64350,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "le/outer": {
+      "nodes": 214500,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "mid/wall0-2": {
+      "nodes": 53430,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "mid/wall3-20": {
+      "nodes": 320580,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "mid/outer": {
+      "nodes": 1068600,
+      "top01pct": 0,
+      "res2_share": 0.0001
+     },
+     "te/wall0-2": {
+      "nodes": 10725,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "te/wall3-20": {
+      "nodes": 64350,
+      "top01pct": 0,
+      "res2_share": 0.0034
+     },
+     "te/outer": {
+      "nodes": 214500,
+      "top01pct": 2022,
+      "res2_share": 0.9965
+     }
+    },
+    "top01pct_on_end_planes": 22,
+    "top01pct_total": 2022,
+    "max_node": {
+     "i": 193,
+     "j": 67,
+     "k": 41,
+     "xi": 0.9999,
+     "residual": 0.08169755339622498
+    },
+    "limiter": {
+     "field": "Limiter_Density",
+     "le": 1.0,
+     "mid": 1.0,
+     "te": 1.0,
+     "note": "fraction of nodes with limiter < 0.5"
+    }
+   },
+   {
+    "file": "flow_000799.vtu",
+    "field": "Residual_Density",
+    "match_dist_max": 1.6853493377469696e-07,
+    "regions": {
+     "le/wall0-2": {
+      "nodes": 10725,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "le/wall3-20": {
+      "nodes": 64350,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "le/outer": {
+      "nodes": 214500,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "mid/wall0-2": {
+      "nodes": 53430,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "mid/wall3-20": {
+      "nodes": 320580,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "mid/outer": {
+      "nodes": 1068600,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "te/wall0-2": {
+      "nodes": 10725,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "te/wall3-20": {
+      "nodes": 64350,
+      "top01pct": 0,
+      "res2_share": 0.0023
+     },
+     "te/outer": {
+      "nodes": 214500,
+      "top01pct": 2022,
+      "res2_share": 0.9977
+     }
+    },
+    "top01pct_on_end_planes": 18,
+    "top01pct_total": 2022,
+    "max_node": {
+     "i": 193,
+     "j": 67,
+     "k": 52,
+     "xi": 0.9999,
+     "residual": 0.11075695604085922
+    },
+    "limiter": {
+     "field": "Limiter_Density",
+     "le": 1.0,
+     "mid": 1.0,
+     "te": 1.0,
+     "note": "fraction of nodes with limiter < 0.5"
+    }
+   }
+  ]
+ },
+ {
+  "run": "fin-tipless-screen-sharp-slau2-20261127",
+  "trailing_edge": "sharp",
+  "flux": "SLAU2",
+  "limiter_iter": 99999,
+  "outcome": "failed",
+  "exit_code": 0,
+  "wall_s": 617.8,
+  "final": {
+   "iter": 799,
+   "rms_rho": -3.304472696,
+   "nonphysical": 0.0,
+   "CL": 0.3897315914,
+   "CD": 0.09688160416,
+   "CFx": 0.02773357428,
+   "CFy": -0.01143575948,
+   "CFz": 0.4006340068,
+   "CMx": 0.1530773761,
+   "CMy": -0.02473672554,
+   "CMz": -0.006691856221
+  },
+  "plateau_check": {
+   "criteria": {
+    "window": 200,
+    "max_rel_drift": 0.0002,
+    "max_nonphysical": 10,
+    "max_rms_rho": -5.5
+   },
+   "window_iters": 200,
+   "rel_drift": {
+    "CL": 0.001687362570834211,
+    "CD": 0.0007950458775722359,
+    "CMy": 0.00823746981671039
+   },
+   "nonphysical": 0.0,
+   "rms_rho": -3.304472696,
+   "passed": false
+  },
+  "history": {
+   "iter": 799,
+   "rms_rho_last": -3.304,
+   "rms_rho_min": -3.606,
+   "rms_rho_min_iter": 7,
+   "rms_rho_at": {
+    "100": -2.824,
+    "200": -3.143,
+    "400": -3.179,
+    "600": -3.289
+   },
+   "rms_rho_last200": [
+    -3.326,
+    -3.27
+   ],
+   "cfl_avg_last200_median": 5.0,
+   "cfl_avg_iters_at_floor": 699,
+   "nonphysical_max": 0,
+   "nonphysical_first_iter": null,
+   "nonphysical_last": 0
+  },
+  "residual_location": [
+   {
+    "file": "flow_000400.vtu",
+    "field": "Residual_Density",
+    "match_dist_max": 1.6853493377469696e-07,
+    "regions": {
+     "le/wall0-2": {
+      "nodes": 10725,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "le/wall3-20": {
+      "nodes": 64350,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "le/outer": {
+      "nodes": 214500,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "mid/wall0-2": {
+      "nodes": 53430,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "mid/wall3-20": {
+      "nodes": 320580,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "mid/outer": {
+      "nodes": 1068600,
+      "top01pct": 0,
+      "res2_share": 0.0001
+     },
+     "te/wall0-2": {
+      "nodes": 10725,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "te/wall3-20": {
+      "nodes": 64350,
+      "top01pct": 0,
+      "res2_share": 0.0004
+     },
+     "te/outer": {
+      "nodes": 214500,
+      "top01pct": 2022,
+      "res2_share": 0.9995
+     }
+    },
+    "top01pct_on_end_planes": 20,
+    "top01pct_total": 2022,
+    "max_node": {
+     "i": 192,
+     "j": 57,
+     "k": 54,
+     "xi": 1.0,
+     "residual": 0.05004293471574783
+    },
+    "limiter": {
+     "field": "Limiter_Density",
+     "le": 0.0316,
+     "mid": 0.0163,
+     "te": 0.0402,
+     "note": "fraction of nodes with limiter < 0.5"
+    }
+   },
+   {
+    "file": "flow_000799.vtu",
+    "field": "Residual_Density",
+    "match_dist_max": 1.6853493377469696e-07,
+    "regions": {
+     "le/wall0-2": {
+      "nodes": 10725,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "le/wall3-20": {
+      "nodes": 64350,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "le/outer": {
+      "nodes": 214500,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "mid/wall0-2": {
+      "nodes": 53430,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "mid/wall3-20": {
+      "nodes": 320580,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "mid/outer": {
+      "nodes": 1068600,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "te/wall0-2": {
+      "nodes": 10725,
+      "top01pct": 0,
+      "res2_share": 0.0
+     },
+     "te/wall3-20": {
+      "nodes": 64350,
+      "top01pct": 0,
+      "res2_share": 0.0024
+     },
+     "te/outer": {
+      "nodes": 214500,
+      "top01pct": 2022,
+      "res2_share": 0.9976
+     }
+    },
+    "top01pct_on_end_planes": 23,
+    "top01pct_total": 2022,
+    "max_node": {
+     "i": 191,
+     "j": 68,
+     "k": 7,
+     "xi": 0.9999,
+     "residual": 0.04380590841174126
+    },
+    "limiter": {
+     "field": "Limiter_Density",
+     "le": 0.0317,
+     "mid": 0.0157,
+     "te": 0.0398,
+     "note": "fraction of nodes with limiter < 0.5"
+    }
+   }
+  ]
+ }
+]
